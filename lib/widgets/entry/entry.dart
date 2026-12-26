@@ -5,13 +5,12 @@ import 'package:collection/collection.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:flutter_platform_widgets/flutter_platform_widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
 import 'package:wordshk/main.dart';
-import 'package:wordshk/models/language.dart';
 import 'package:wordshk/states/language_state.dart';
 import 'package:wordshk/states/romanization_state.dart';
 import 'package:wordshk/widgets/entry/entry_mandarin_variants.dart';
@@ -57,6 +56,7 @@ class EntryWidget extends StatefulWidget {
 class _EntryWidgetState extends State<EntryWidget>
     with SingleTickerProviderStateMixin {
   int? entryIndex;
+  int _scrollGeneration = 0;
   late TabController _tabController;
   late ScrollController _scrollController;
   late ListObserverController _observerController;
@@ -104,6 +104,8 @@ class _EntryWidgetState extends State<EntryWidget>
       ..cacheJumpIndexOffset = false;
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !_scrollController.hasClients) return;
+      final generation = ++_scrollGeneration;
       setState(() {
         isScrollingToTarget = true;
       });
@@ -113,6 +115,7 @@ class _EntryWidgetState extends State<EntryWidget>
         curve: Curves.easeIn,
         alignment: 1,
       );
+      if (!mounted || generation != _scrollGeneration) return;
       setState(() {
         isScrollingToTarget = false;
       });
@@ -131,20 +134,20 @@ class _EntryWidgetState extends State<EntryWidget>
     super.dispose();
   }
 
-  OverlayEntry showOverlay(int selectedEntryId) {
+  OverlayEntry? showOverlay(int selectedEntryId) {
     final overlayTheme =
         MediaQuery.of(context).platformBrightness == Brightness.light
             ? darkTheme
             : lightTheme;
-    final entryWidgetKeyContext = entryWidgetKey.currentContext!;
-    final entryWidgetBox =
-        entryWidgetKeyContext.findRenderObject() as RenderBox;
+    final box = entryWidgetKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final width = box.size.width;
     return OverlayEntry(
         builder: (context) => Positioned(
               bottom: MediaQuery.of(context).padding.bottom,
               left: MediaQuery.of(context).size.width -
-                  entryWidgetBox.size.width * 0.95,
-              width: entryWidgetBox.size.width * 0.9,
+                  width * 0.95,
+              width: width * 0.9,
               child: Theme(
                 data: overlayTheme,
                 child: Card(
@@ -254,10 +257,10 @@ class _EntryWidgetState extends State<EntryWidget>
 
     final entryContent = SelectionTransformer.separated(
         onSelectionChange: (String? selectedText) {
-          if (widget.allowLookup) {
+          if (mounted && widget.allowLookup) {
             context
                 .read<EntryState>()
-                .setSelectedContent(selectedText, context);
+                .setSelectedContent(selectedText, context.read<LanguageState>().getScript());
           }
         },
         child: ListView.separated(
@@ -358,7 +361,7 @@ class _EntryWidgetState extends State<EntryWidget>
                                       ))
                             .tallestEntryIndex;
 
-                        debugPrint("targetEntryIndex: $targetEntryIndex");
+                        if (!mounted || targetEntryIndex < 0 || targetEntryIndex >= _tabController.length) return;
                         setState(() {
                           _tabController.animateTo(targetEntryIndex);
                         });
@@ -370,38 +373,26 @@ class _EntryWidgetState extends State<EntryWidget>
                               BuildContext context,
                               SelectableRegionState selectableRegionState,
                             ) {
+                              final selectedId = context.watch<EntryState>().entryId;
                               return AdaptiveTextSelectionToolbar.buttonItems(
                                 anchors:
                                     selectableRegionState.contextMenuAnchors,
                                 buttonItems: <ContextMenuButtonItem>[
-                                  ...(context.watch<EntryState>().entryId !=
-                                          null
-                                      ? [
-                                          ContextMenuButtonItem(
-                                            onPressed: () async {
-                                              ContextMenuController.removeAny();
-                                              print(context
-                                                  .read<EntryState>()
-                                                  .selectedContent);
-                                              setState(() {
-                                                // Remove previous overlay
-                                                removeOverlay();
-
-                                                overlayEntry = showOverlay(
-                                                    context
-                                                        .read<EntryState>()
-                                                        .entryId!);
-                                                Overlay.of(context,
-                                                        debugRequiredFor:
-                                                            widget)
-                                                    .insert(overlayEntry!);
-                                              });
-                                            },
-                                            label: AppLocalizations.of(context)!
-                                                .lookUp,
-                                          )
-                                        ]
-                                      : []),
+                                  if (selectedId != null)
+                                    ContextMenuButtonItem(
+                                      onPressed: () {
+                                        if (!mounted || !context.mounted ||
+                                            context.read<EntryState>().entryId != selectedId) return;
+                                        final overlay = Overlay.maybeOf(context);
+                                        final next = showOverlay(selectedId);
+                                        if (overlay == null || next == null) return;
+                                        ContextMenuController.removeAny();
+                                        removeOverlay();
+                                        overlayEntry = next;
+                                        overlay.insert(next);
+                                      },
+                                      label: AppLocalizations.of(context)!.lookUp,
+                                    ),
                                   ...selectableRegionState
                                       .contextMenuButtonItems,
                                 ],
@@ -423,7 +414,8 @@ class _EntryWidgetState extends State<EntryWidget>
                           color:
                               Theme.of(context).textTheme.bodyMedium!.color!),
                       onPressed: () {
-                        if (Navigator.of(context).canPop()) {
+                        if (ModalRoute.of(context)?.isCurrent == true &&
+                            Navigator.of(context).canPop()) {
                           Navigator.of(context).pop();
                         }
                       },
@@ -437,8 +429,8 @@ class _EntryWidgetState extends State<EntryWidget>
                       child: TabBar(
                         controller: _tabController,
                         onTap: (newIndex) async {
-                          if (newIndex != entryIndex) {
-                            // context.read<PlayerState>().stop();
+                          if (newIndex != entryIndex && _scrollController.hasClients) {
+                            final generation = ++_scrollGeneration;
                             setState(() {
                               entryIndex = newIndex;
                               isScrollingToTarget = true;
@@ -449,6 +441,7 @@ class _EntryWidgetState extends State<EntryWidget>
                               duration: const Duration(milliseconds: 500),
                               curve: Curves.easeIn,
                             );
+                            if (!mounted || generation != _scrollGeneration) return;
                             setState(() {
                               isScrollingToTarget = false;
                             });

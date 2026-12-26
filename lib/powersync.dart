@@ -1,22 +1,20 @@
 // This file performs setup of the PowerSync database
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
-import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:powersync/powersync.dart';
-import 'package:provider/provider.dart';
 import 'package:wordshk/models/sync_mode.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:sqflite/sqflite.dart' as sqflite;
-import 'package:wordshk/states/bookmark_state.dart';
-import 'package:wordshk/states/history_state.dart';
 
 import './app_config.dart';
+import 'legacy_lists.dart';
 import './models/schema.dart';
 import './supabase.dart';
 
@@ -55,7 +53,6 @@ class SupabaseConnector extends PowerSyncBackendConnector {
 
     // Use the access token to authenticate against PowerSync
     final token = session.accessToken;
-    debugPrint('supabase session token is $token');
 
     // userId and expiresAt are for debugging purposes only
     final userId = session.user.id;
@@ -122,9 +119,6 @@ class SupabaseConnector extends PowerSyncBackendConnector {
         }
       }
 
-      debugPrint('Number of putOps: ${putOps.length}');
-      debugPrint('Number of deleteOps: ${deleteOps.length}');
-      debugPrint('Number of patchOps: ${patchOps.length}');
 
       // Execute bulk operations
       for (final table in putOps.keys) {
@@ -156,10 +150,9 @@ class SupabaseConnector extends PowerSyncBackendConnector {
         /// Note that these errors typically indicate a bug in the application.
         /// If protecting against data loss is important, save the failing records
         /// elsewhere instead of discarding, and/or notify the user.
-        log.severe('Data upload error - discarding transaction', e);
+        log.severe('Data upload rejected with status ${e.code}');
         await transaction.complete();
       } else {
-        debugPrint('Data upload error: $e');
         // Error may be retryable - e.g. network error or temporary server error.
         // Throwing an error here causes this call to be retried after a delay.
         rethrow;
@@ -194,65 +187,50 @@ Future<String> getDatabasePath() async {
 }
 
 Future<void> openDatabase() async {
+  final path = await getDatabasePath();
+  final preferences = await SharedPreferences.getInstance();
+  final shouldImport = await beginLegacyImport(
+    preferences,
+    existingDatabase: await File(path).exists(),
+  );
   await _openDatabase();
-
   await loadSupabase();
   if (isLoggedIn()) {
-    // If the user is already logged in, connect immediately.
-    // Otherwise, connect once logged via login view.
     await connectDatabase();
-  } else {
-    // If database is empty, check by querying tables properly
-    final isEmpty =
-        (await db.execute('SELECT COUNT(*) as count FROM $bookmarksTable'))
-                    .first['count'] ==
-                0 &&
-            (await db.execute('SELECT COUNT(*) as count FROM $historyTable'))
-                    .first['count'] ==
-                0;
-
-    if (isEmpty) {
-      final databasesPath = await getApplicationDocumentsDirectory();
-      // Check and copy bookmarks
-      final bookmarksDbPath = join(databasesPath.path, 'bookmarkedEntries.db');
-      if (await File(bookmarksDbPath).exists()) {
-        final bookmarksDb = await sqflite.openDatabase(bookmarksDbPath);
-        final bookmarks = await bookmarksDb.query(bookmarksTable);
-        await db.executeBatch(
-            'INSERT INTO $bookmarksTable (id, entry_id, time, owner_id) VALUES (uuid(), ?, ?, ?)',
-            bookmarks
-                .map((bookmark) => [
-                      bookmark['id'],
-                      DateTime.fromMillisecondsSinceEpoch(
-                              bookmark['time'] as int,
-                              isUtc: true)
-                          .toIso8601String(),
-                      getUserId()
-                    ])
-                .toList());
-        await bookmarksDb.close();
-      }
-
-      // Check and copy history
-      final historyDbPath = join(databasesPath.path, 'historyEntries.db');
-      if (await File(historyDbPath).exists()) {
-        final historyDb = await sqflite.openDatabase(historyDbPath);
-        final history = await historyDb.query(historyTable);
-        await db.executeBatch(
-            'INSERT INTO $historyTable (id, entry_id, time, owner_id) VALUES (uuid(), ?, ?, ?)',
-            history
-                .map((entry) => [
-                      entry['id'],
-                      DateTime.fromMillisecondsSinceEpoch(entry['time'] as int,
-                              isUtc: true)
-                          .toIso8601String(),
-                      getUserId()
-                    ])
-                .toList());
-        await historyDb.close();
+  } else if (shouldImport) {
+    // Import both lists together. Never overwrite or remove either source.
+    final documents = (await getApplicationDocumentsDirectory()).path;
+    final data = <String, List<List<Object?>>>{};
+    for (final (table, filename) in [
+      (bookmarksTable, 'bookmarkedEntries.db'),
+      (historyTable, 'historyEntries.db'),
+    ]) {
+      final source = join(documents, filename);
+      if (!await File(source).exists()) continue;
+      final legacy = await sqflite.openReadOnlyDatabase(source, singleInstance: false);
+      try {
+        final rows = await legacy.query(table);
+        data[table] = legacyParameters(rows, getUserId());
+      } finally {
+        await legacy.close();
       }
     }
+    if (data.isNotEmpty) {
+      await db.writeTransaction((tx) async {
+        final row = await tx.get(
+            'SELECT EXISTS(SELECT 1 FROM $bookmarksTable) OR '
+            'EXISTS(SELECT 1 FROM $historyTable) AS populated');
+        if (row['populated'] != 0) return;
+        for (final entry in data.entries) {
+          if (entry.value.isEmpty) continue;
+          await tx.executeBatch(
+              'INSERT INTO ${entry.key} (id, entry_id, time, owner_id) VALUES (uuid(), ?, ?, ?)',
+              entry.value);
+        }
+      });
+    }
   }
+  if (shouldImport) await finishLegacyImport(preferences);
 }
 
 Future<void> _openDatabase() async {
@@ -264,9 +242,12 @@ Future<void> _openDatabase() async {
   await db.initialize();
 }
 
+StreamSubscription<AuthState>? _authSubscription;
+
 Future<void> connectDatabase() async {
   if (!isLoggedIn()) {
     log.severe("Can't connect database without being signed in");
+    return;
   }
   SupabaseConnector? currentConnector;
   var isSyncMode = await getSyncEnabled();
@@ -278,9 +259,12 @@ Future<void> connectDatabase() async {
   currentConnector = SupabaseConnector();
   await db.connect(connector: currentConnector);
 
-  Supabase.instance.client.auth.onAuthStateChange.listen((data) async {
+  await _authSubscription?.cancel();
+  _authSubscription = sessionEvents(
+    Supabase.instance.client.auth.onAuthStateChange,
+  ).listen((data) async {
     final AuthChangeEvent event = data.event;
-    if (event == AuthChangeEvent.signedOut) {
+    if (event == AuthChangeEvent.signedOut && !_signingOut) {
       // Implicit sign out - disconnect, but don't delete data
       currentConnector = null;
       await db.disconnect();
@@ -291,20 +275,36 @@ Future<void> connectDatabase() async {
   });
 }
 
-/// Explicit sign out - clear database and log out.
-Future<void> logout(BuildContext context) async {
-  await Supabase.instance.client.auth.signOut();
-  await Supabase.instance.dispose();
-  await db.disconnectAndClear();
+bool _signingOut = false;
 
-  // Resetting app so that no-sync mode works again
-  await setSyncEnabled(false);
-  await openDatabase();
-
-  if (context.mounted) {
-    context.read<BookmarkState>().watchChanges();
-    context.read<HistoryState>().watchChanges();
-
-    context.go('/');
+/// Explicit logout is the only path that clears synced data. An offline
+/// refresh or an implicit sign-out must leave it available on the device.
+Future<bool> logout() async {
+  if (_signingOut) throw StateError('Sign-out already in progress');
+  _signingOut = true;
+  var confirmed = true;
+  try {
+    try {
+      await Supabase.instance.client.auth.signOut();
+    } on AuthException {
+      // GoTrue signs out locally before it tries to revoke the server session.
+      if (isLoggedIn()) rethrow;
+      confirmed = false;
+    }
+    await _authSubscription?.cancel();
+    _authSubscription = null;
+    await resetLocalLists();
+    return confirmed;
+  } finally {
+    _signingOut = false;
   }
+}
+
+/// Reuse the open database and auth client. Reopening either one during
+/// logout can strand subscriptions or trigger a second legacy import.
+Future<void> resetLocalLists() async {
+  await db.disconnectAndClear();
+  await db.updateSchema(makeSchema(synced: false));
+  await db.refreshSchema();
+  await setSyncEnabled(false);
 }

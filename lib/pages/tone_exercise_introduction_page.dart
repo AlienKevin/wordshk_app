@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:introduction_screen/introduction_screen.dart';
 import 'package:provider/provider.dart';
@@ -28,14 +28,13 @@ class ToneExerciseIntroductionPage extends StatelessWidget {
     return IntroductionScreen(
         safeAreaList: const [false, false, true, true],
         onDone: () {
-          // Go back to previous tone exercise if there is any
-          Navigator.pop(context);
-          if (!openedInExercise) {
-            context.go("/exercise/tone");
-            context
-                .read<ExerciseIntroductionState>()
-                .setToneExerciseIntroduced();
+          if (ModalRoute.of(context)?.isCurrent != true) return;
+          if (openedInExercise && Navigator.canPop(context)) {
+            Navigator.pop(context);
+            return;
           }
+          context.read<ExerciseIntroductionState>().setToneExerciseIntroduced();
+          context.go("/exercise/tone");
         },
         showSkipButton: false,
         skipOrBackFlex: 0,

@@ -1,7 +1,7 @@
 import 'dart:collection';
 
 import 'package:flutter/material.dart' hide NavigationDrawer;
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:flutter_keyboard_visibility/flutter_keyboard_visibility.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -55,6 +55,7 @@ class _EntryItemsState<T extends EntryItemsState>
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return Scaffold(
       floatingActionButton: KeyboardVisibilityBuilder(
         builder: (context, isKeyboardVisible) => Visibility(
@@ -255,6 +256,7 @@ class _EntryItemsState<T extends EntryItemsState>
                                       }
                                       await context.read<T>().removeItems(
                                           selectedEntryItems.toList());
+                                      if (!mounted) return;
                                       setState(() {
                                         _mode = EditMode(
                                             selectedEntryItems: HashSet());
@@ -299,10 +301,11 @@ class _EntryItemsState<T extends EntryItemsState>
           final summary = getEntrySummaries(
                   entryIds: [id],
                   romanization: context.read<RomanizationState>().romanization)
-              .then((summaries) => summaries.first);
+              .then((summaries) => summaries.firstOrNull);
           final selected =
               embedded == Embedded.embedded && id == selectedEntryId;
           return FutureBuilder(
+              key: ValueKey(id),
               future: summary,
               builder: (BuildContext context, AsyncSnapshot snapshot) {
                 if (snapshot.hasData) {
@@ -396,8 +399,15 @@ class _EntryItemsState<T extends EntryItemsState>
                         },
                     },
                   );
+                } else if (snapshot.connectionState == ConnectionState.done) {
+                  // Retain the bookmark so it is still available on another
+                  // device or once a newer dictionary includes this entry.
+                  return ListTile(
+                    title: Text(AppLocalizations.of(context)!.entryFailedToLoad),
+                    subtitle: Text('#$id'),
+                  );
                 } else {
-                  return Center(child: CircularProgressIndicator());
+                  return const Center(child: CircularProgressIndicator());
                 }
               });
         },

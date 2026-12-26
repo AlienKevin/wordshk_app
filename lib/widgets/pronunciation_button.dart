@@ -1,6 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:flutter_platform_widgets/flutter_platform_widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:wordshk/states/speech_rate_state.dart';
@@ -30,7 +30,13 @@ class PronunciationButtonState extends State<PronunciationButton> {
   void triggerPlay() {
     context
         .read<PlayerState>()
-        .play(widget.player, context.read<SpeechRateState>());
+        .play(widget.player, context.read<SpeechRateState>(), onUnavailable: () {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content: Text(AppLocalizations.of(context)!.audioUnavailable),
+        duration: const Duration(seconds: 2),
+      ));
+    });
   }
 
   // TODO: Pass unique keys to each PronunciationButton

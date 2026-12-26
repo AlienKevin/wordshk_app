@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:introduction_screen/introduction_screen.dart';
 import 'package:provider/provider.dart';
@@ -63,12 +63,6 @@ class _IntroductionPageState extends State<IntroductionPage> {
               onDone: () {
                 context.go('/');
                 widget.prefs.setBool("firstTimeUser", false);
-
-                // Commit user's analytics choice to the default option
-                //(enable analytics) if no choice was made.
-                if (context.read<AnalyticsSettingsState>().enabled == null) {
-                  context.read<AnalyticsSettingsState>().setEnabled(true);
-                }
               },
               globalBackgroundColor:
                   (Theme.of(context).brightness == Brightness.dark
@@ -148,11 +142,14 @@ class _IntroductionPageState extends State<IntroductionPage> {
                                                       .textTheme
                                                       .bodyMedium!
                                                       .fontSize),
-                                              TextButton(
-                                                onPressed: () {
-                                                  Navigator.pop(context);
-                                                },
-                                                child: Text(s.close),
+                                              SafeArea(
+                                                top: false,
+                                                child: TextButton(
+                                                  onPressed: () {
+                                                    Navigator.pop(context);
+                                                  },
+                                                  child: Text(s.close),
+                                                ),
                                               ),
                                             ],
                                           );
@@ -226,7 +223,7 @@ class AnalyticsRadioListTiles extends StatelessWidget {
             ? AppLocalizations.of(context)!.agreeToShare
             : AppLocalizations.of(context)!.doNotShare,
         value: value,
-        groupValue: enabled ?? true, // enable analytics by default
+        groupValue: enabled,
         onChanged: onEnabledChange);
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

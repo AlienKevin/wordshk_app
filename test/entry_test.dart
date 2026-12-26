@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:wordshk/models/entry.dart';
 
 void main() {
@@ -10,6 +10,7 @@ void main() {
         "poses":["語素"],"labels":[],
         "sims":[["L","s1"],["T","s2"]],"ants":[["L","a1"],["T","a2"]],
         "sims_simp":["ss1","ss2"],"ants_simp":["as1","as2"],
+        "mandarin_variants":[],
         "defs":[
           {"yue":[[["L","命"],["T","（meng6）嘅讀書音，通常用喺配詞"]]],
           "yue_simp":[[["L","命"],["T","（meng6）嘅读书音，通常用喺配词"]]],
@@ -34,6 +35,7 @@ void main() {
       simsSimp: ["ss1", "ss2"],
       ants: [Segment(SegmentType.link, "a1"), Segment(SegmentType.text, "a2")],
       antsSimp: ["as1", "as2"],
+      mandarinVariants: [],
       defs: [
         Def(
             yue: Clause([
@@ -109,6 +111,7 @@ void main() {
     "variants_simp": [{"word":"呢个","prs":"ni1 go3, li1 go3"},{"word":"哩个","prs":"ni1 go3, li1 go3"}],
     "poses":["代詞"],"labels":[],
     "sims":[], "sims_simp":[], "ants":[], "ants_simp":[],
+    "mandarin_variants":[{"ws":"这个","d":[0]}],
     "defs":[
       {"yue":[[["T","指稱接近自己嘅嘢"]]],
       "yue_simp":[[["T","指称接近自己嘅嘢"]]],
@@ -141,6 +144,7 @@ void main() {
       simsSimp: [],
       ants: [],
       antsSimp: [],
+      mandarinVariants: [MandarinVariant("这个", [0])],
       defs: [
         Def(
             yue: Clause([

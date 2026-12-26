@@ -8,7 +8,7 @@ import 'package:wordshk/powersync.dart';
 import 'package:wordshk/states/bookmark_state.dart';
 import 'package:wordshk/states/history_state.dart';
 import 'package:wordshk/states/login_state.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 
 class VerifyOtpPage extends StatefulWidget {
   const VerifyOtpPage({super.key, required this.email});
@@ -24,7 +24,14 @@ class _VerifyOtpPageState extends State<VerifyOtpPage> {
   bool _busy = false;
   final _otpController = TextEditingController();
 
-  void verifyOtp(BuildContext context) async {
+  @override
+  void dispose() {
+    _otpController.dispose();
+    super.dispose();
+  }
+
+  Future<void> verifyOtp(BuildContext context) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -47,17 +54,13 @@ class _VerifyOtpPageState extends State<VerifyOtpPage> {
         context.go("/");
       }
     } on AuthException catch (e) {
-      setState(() {
-        _error = e.message;
-      });
-    } catch (e) {
-      setState(() {
-        _error = e.toString();
-      });
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (context.mounted) {
+        setState(() => _error = AppLocalizations.of(context)!.accountRequestFailed);
+      }
     } finally {
-      setState(() {
-        _busy = false;
-      });
+      if (mounted) setState(() => _busy = false);
     }
   }
 

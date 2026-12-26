@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-<base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Existing pronunciation clips are only available over HTTP. -->
     <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">wordshk.cn</domain>
+        <domain includeSubdomains="false">hiujin.wordshk.cn</domain>
     </domain-config>
 </network-security-config>

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -23,32 +23,36 @@ class _LoginPageState extends State<LoginPage> {
     _usernameController = TextEditingController(text: '');
   }
 
-  void _login(BuildContext context) async {
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _login(BuildContext context) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
+      final email = _usernameController.text.trim();
       await Supabase.instance.client.auth.signInWithOtp(
-          email: _usernameController.text,
+          email: email,
           shouldCreateUser: true,
           emailRedirectTo: 'https://words.hk');
 
       if (context.mounted) {
-        context.push('/verify-otp?email=${_usernameController.text}');
+        context.push(Uri(path: '/verify-otp', queryParameters: {'email': email}).toString());
       }
     } on AuthException catch (e) {
-      setState(() {
-        _error = e.message;
-      });
-    } catch (e) {
-      setState(() {
-        _error = e.toString();
-      });
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (context.mounted) {
+        setState(() => _error = AppLocalizations.of(context)!.accountRequestFailed);
+      }
     } finally {
-      setState(() {
-        _busy = false;
-      });
+      if (mounted) setState(() => _busy = false);
     }
   }
 

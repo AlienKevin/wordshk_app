@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:go_router/go_router.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:wordshk/widgets/constrained_content.dart';
 
 class EntryNotPublishedPage extends StatelessWidget {
@@ -26,8 +27,12 @@ class EntryNotPublishedPage extends StatelessWidget {
                 ),
                 ElevatedButton(
                   onPressed: () {
-                    // Navigate back to first route when tapped.
-                    Navigator.pop(context);
+                    if (ModalRoute.of(context)?.isCurrent != true) return;
+                    if (Navigator.canPop(context)) {
+                      Navigator.pop(context);
+                    } else {
+                      context.go('/');
+                    }
                   },
                   child: const Text('Go back'),
                 ),

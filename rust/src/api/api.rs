@@ -10,7 +10,6 @@ use once_cell::sync::Lazy;
 use parking_lot::RwLock;
 use wordshk_tools::dict::clause_to_string;
 use wordshk_tools::english_index::EnglishSearchRank;
-use wordshk_tools::entry_group_index;
 pub use wordshk_tools::jyutping::Romanization;
 use wordshk_tools::jyutping::{LaxJyutPing, LaxJyutPings};
 use wordshk_tools::lean_rich_dict::to_lean_rich_entry;
@@ -113,7 +112,9 @@ macro_rules! log {
         let message = format!($msg $(, $args)*);
         let elapsed_time = $t.elapsed().as_micros();
         let log_message = format!("{} ({}µs)", message, elapsed_time);
-        log_stream_sink.write().as_ref().unwrap().add(log_message);
+        if let Some(sink) = log_stream_sink.read().as_ref() {
+            let _ = sink.add(log_message);
+        }
         // Update time
         $t = Instant::now();
     }};
@@ -142,12 +143,9 @@ pub fn init_api(dict_path: String, dict_zip: Vec<u8>) {
     let dict = SqliteDb::new(&dict_path);
     *api = Some(dict);
 
-    log_stream_sink
-        .write()
-        .as_ref()
-        .unwrap()
-        .add("Initialized API".to_string())
-        .unwrap();
+    if let Some(sink) = log_stream_sink.read().as_ref() {
+        let _ = sink.add("Initialized API".to_string());
+    }
 }
 
 pub fn get_entry_summaries(entry_ids: Vec<u32>, romanization: Romanization) -> Vec<EntrySummary> {
@@ -157,12 +155,12 @@ pub fn get_entry_summaries(entry_ids: Vec<u32>, romanization: Romanization) -> V
             let api = API.read();
             let api = api.as_ref().unwrap();
             let entry = api.get_entry(entry_id)?;
-            let variants = &entry.variants;
+            let variant = entry.variants.0.first()?;
             let defs = get_entry_defs(&entry);
             Some(EntrySummary {
-                variant_trad: variants.0.first().unwrap().word.clone(),
-                variant_simp: variants.0.first().unwrap().word_simp.clone(),
-                prs: extract_standard_prs(&variants.0.first().unwrap().prs, romanization),
+                variant_trad: variant.word.clone(),
+                variant_simp: variant.word_simp.clone(),
+                prs: extract_standard_prs(&variant.prs, romanization),
                 defs,
             })
         })
@@ -237,14 +235,29 @@ pub fn eg_search(capacity: u32, query: String, script: Script) -> Vec<EgSearchRe
     results
 }
 
+// Web links and synced history can reference entries that are newer than the
+// bundled dictionary. The upstream group lookup assumes the row still exists.
+fn entry_group_json(api: &SqliteDb, id: u32) -> Vec<String> {
+    let group = api.conn().query_row(
+        "SELECT group_ids FROM entry_group_index WHERE entry_id = ?",
+        [id],
+        |row| row.get::<_, String>(0),
+    );
+    let ids = group
+        .ok()
+        .and_then(|json| serde_json::from_str::<Vec<u32>>(&json).ok())
+        .unwrap_or_else(|| vec![id]);
+    ids.into_iter()
+        .filter_map(|entry_id| api.get_entry(entry_id))
+        .filter_map(|entry| serde_json::to_string(&to_lean_rich_entry(&entry)).ok())
+        .collect()
+}
+
 pub fn get_entry_group_json(id: u32) -> Vec<String> {
     let api = API.read();
-    let api = api.as_ref().unwrap();
-    let rich_entry_group = entry_group_index::get_entry_group(api, id);
-    rich_entry_group
-        .iter()
-        .map(|entry| serde_json::to_string(&to_lean_rich_entry(entry)).unwrap())
-        .collect()
+    api.as_ref()
+        .map(|db| entry_group_json(db, id))
+        .unwrap_or_default()
 }
 
 pub fn get_entry_id(query: String, script: Script) -> Option<u32> {
@@ -305,13 +318,17 @@ fn variant_ranks_to_results(
             variant_index,
             ..
         } = variant_ranks.pop().unwrap();
-        let entry = dict.get_entry(id).unwrap();
-        let variants = &entry.variants;
+        let Some(entry) = dict.get_entry(id) else {
+            continue;
+        };
+        let Some(variant) = entry.variants.0.get(variant_index) else {
+            continue;
+        };
         let defs = get_entry_defs(&entry);
         variant_search_results.push(VariantSearchResult {
             id: id as u32,
             matched_variant: matched_variant.clone(),
-            prs: extract_standard_prs(&variants.0[variant_index].prs, romanization),
+            prs: extract_standard_prs(&variant.prs, romanization),
             yues: defs
                 .iter()
                 .map(|def| match script {
@@ -348,12 +365,22 @@ fn mandarin_variant_ranks_to_results(
             variant_index: mandarin_variant_index,
             ..
         } = variant_ranks.pop().unwrap();
-        let entry = dict.get_entry(id).unwrap();
-        let defs = get_entry_defs(&entry);
-        let first_variant = entry.variants.0.first().unwrap();
-        let mandarin_variant = &entry.mandarin_variants.0[mandarin_variant_index];
-        let matched_def_index = *mandarin_variant.def_indices.first().unwrap();
-        let matched_def = &defs[matched_def_index];
+        let Some(entry) = dict.get_entry(id) else {
+            continue;
+        };
+        let Some(first_variant) = entry.variants.0.first() else {
+            continue;
+        };
+        // Mandarin indices refer to the original definitions. Summary lists
+        // omit definitions without English and therefore have different indices.
+        let Some(matched_def) = entry
+            .mandarin_variants
+            .0
+            .get(mandarin_variant_index)
+            .and_then(|variant| variant.def_indices.iter().find_map(|&i| entry.defs.get(i)))
+        else {
+            continue;
+        };
         variant_search_results.push(MandarinVariantSearchResult {
             id: id as u32,
             variant: match script {
@@ -363,12 +390,15 @@ fn mandarin_variant_ranks_to_results(
             .clone(),
             matched_mandarin_variant: matched_mandarin_variant.clone(),
             prs: extract_standard_prs(&first_variant.prs, romanization),
-            yue: match script {
-                Script::Traditional => &matched_def.yue_trad,
+            yue: clause_to_string(match script {
+                Script::Traditional => &matched_def.yue,
                 Script::Simplified => &matched_def.yue_simp,
-            }
-            .clone(),
-            eng: matched_def.eng.clone(),
+            }),
+            eng: matched_def
+                .eng
+                .as_ref()
+                .map(clause_to_string)
+                .unwrap_or_default(),
         });
         i += 1;
     }
@@ -391,7 +421,9 @@ fn pr_ranks_to_results(
             matched_pr,
             ..
         } = pr_ranks.pop().unwrap();
-        let entry = dict.get_entry(id).unwrap();
+        let Some(entry) = dict.get_entry(id) else {
+            continue;
+        };
         let defs = get_entry_defs(&entry);
         pr_search_results.push(PrSearchResult {
             id: id as u32,
@@ -455,8 +487,10 @@ fn english_ranks_to_results(
     });
     while !english_ranks.is_empty() && i < capacity {
         let entry = english_ranks.pop().unwrap();
-        let variants =
-            search::pick_variants(&dict.get_entry(entry.entry_id).unwrap().variants, script);
+        let Some(source) = dict.get_entry(entry.entry_id) else {
+            continue;
+        };
+        let variants = search::pick_variants(&source.variants, script);
         english_search_results.push(EnglishSearchResult {
             id: entry.entry_id as u32,
             def_index: entry.def_index as u32,
@@ -497,4 +531,100 @@ fn eg_ranks_to_results(
         i += 1;
     }
     (max_score, eg_search_results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wordshk_tools::rich_dict::RichDict;
+
+    fn lookup(indices: &[usize], variant_index: usize) -> Vec<MandarinVariantSearchResult> {
+        let entry: RichEntry = serde_json::from_value(serde_json::json!({
+            "i": 1, "v": [{"w":"例","ws":"例","p":[]}],
+            "p":[], "l":[], "s":[], "ss":[], "a":[], "as":[], "pb":false,
+            "m":[{"ws":"例子","d":indices}],
+            "d":[
+                {"y":[[["T","甲"]]],"ys":[[["T","甲"]]],"e":[[["T","A"]]],"eg":[]},
+                {"y":[[["T","乙"]]],"ys":[[["T","乙"]]],"e":null,"eg":[]},
+                {"y":[[["T","丙"]]],"ys":[[["T","丙"]]],"e":null,"eg":[]},
+                {"y":[[["T","丁"]]],"ys":[[["T","丁"]]],"e":[[["T","D"]]],"eg":[]}
+            ]
+        }))
+        .unwrap();
+        let dict = RichDict::from([(entry.id, entry)]);
+        let mut ranks = BinaryHeap::from([search::VariantSearchRank {
+            id: 1,
+            def_len: 4,
+            variant_index,
+            variant: "例子".into(),
+            occurrence_index: 0,
+            length_diff: 0,
+            frequency_count: 1,
+            matched_variant: MatchedInfix {
+                prefix: "".into(),
+                query: "例子".into(),
+                suffix: "".into(),
+            },
+        }]);
+        mandarin_variant_ranks_to_results(
+            &mut ranks,
+            &dict,
+            Script::Traditional,
+            Romanization::Jyutping,
+            100,
+        )
+        .1
+    }
+
+    #[test]
+    fn mandarin_keeps_original_definition_indices() {
+        let result = lookup(&[3], 0);
+        assert_eq!(result[0].yue, "丁");
+        assert_eq!(result[0].eng, "D");
+        let untranslated = lookup(&[1], 0);
+        assert_eq!(untranslated[0].yue, "乙");
+        assert!(untranslated[0].eng.is_empty());
+    }
+
+    #[test]
+    fn skips_stale_or_missing_dictionary_indices() {
+        assert!(lookup(&[], 0).is_empty());
+        assert!(lookup(&[55], 0).is_empty());
+        assert!(lookup(&[0], 9).is_empty());
+        assert_eq!(lookup(&[99, 3], 0)[0].eng, "D");
+    }
+
+    #[test]
+    #[ignore = "requires WORDSHK_TEST_DB pointing to an extracted 3.5.0+35 dictionary"]
+    fn missing_group_does_not_abort_or_replace_the_requested_entry() {
+        let dict = SqliteDb::new(&std::env::var("WORDSHK_TEST_DB").unwrap());
+        assert!(entry_group_json(&dict, u32::MAX).is_empty());
+        let group = entry_group_json(&dict, 92338);
+        assert!(group.iter().any(|json| {
+            let entry: serde_json::Value = serde_json::from_str(json).unwrap();
+            entry["id"] == 92338
+        }));
+    }
+
+    #[test]
+    #[ignore = "requires WORDSHK_TEST_DB pointing to an extracted 3.5.0+35 dictionary"]
+    fn search_shipped_dictionary() {
+        let dict = SqliteDb::new(&std::env::var("WORDSHK_TEST_DB").unwrap());
+        for (script, expected) in [
+            (Script::Traditional, "多謝夾盛惠"),
+            (Script::Simplified, "多谢夹盛惠"),
+        ] {
+            let mut ranks = search::combined_search(&dict, "小明", script, Romanization::Jyutping);
+            let (_, hits) = mandarin_variant_ranks_to_results(
+                &mut ranks.mandarin_variant,
+                &dict,
+                script,
+                Romanization::Jyutping,
+                100,
+            );
+            let hit = hits.iter().find(|r| r.id == 92338).unwrap();
+            assert!(hit.yue.contains(expected));
+            assert!(hit.eng.contains("Mr. Chan"));
+        }
+    }
 }

@@ -1,16 +1,3 @@
-buildscript {
-    ext.kotlin_version = '1.8.20'
-    repositories {
-        google()
-        mavenCentral()
-    }
-
-    dependencies {
-        classpath 'com.android.tools.build:gradle:7.2.2'
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
-    }
-}
-
 allprojects {
     repositories {
         google()
@@ -20,6 +7,30 @@ allprojects {
 
 rootProject.buildDir = '../build'
 subprojects {
+    // Flutter plugins otherwise resolve their own legacy Android and Kotlin toolchains.
+    project.buildscript.configurations.configureEach {
+        resolutionStrategy.eachDependency { dep ->
+            if (dep.requested.group == 'com.android.tools.build' && dep.requested.name == 'gradle') {
+                dep.useVersion '9.3.1'
+            } else if (dep.requested.group == 'org.jetbrains.kotlin' && dep.requested.name == 'kotlin-gradle-plugin') {
+                dep.useVersion '2.4.20'
+            }
+        }
+    }
+    // Keep older plugins compatible with the AndroidX libraries from Flutter.
+    project.plugins.withId('com.android.library') {
+        project.androidComponents.finalizeDsl { config ->
+            if ((config.compileSdk ?: 0) < 36) {
+                config.compileSdk = 36
+            }
+        }
+    }
+    // sentry_flutter 8.x sets Kotlin 1.6, which newer compilers have removed.
+    if (project.name == 'sentry_flutter') {
+        project.afterEvaluate {
+            project.android.kotlinOptions.languageVersion = "2.2"
+        }
+    }
     project.buildDir = "${rootProject.buildDir}/${project.name}"
     project.evaluationDependsOn(':app')
 }

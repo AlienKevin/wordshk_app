@@ -7,10 +7,12 @@ enum QueryType {
 
   factory QueryType.fromQuery(String query) =>
       query.trim().contains(RegExp(r'^[\p{Script=Hani}，⋯…]+$', unicode: true))
-          ? QueryType.hanzi
-          : query.trim().contains(RegExp(r"^[\p{Script=Latn} '\-.]+$", unicode: true))
-              ? QueryType.latin
-              : QueryType.other;
+      ? QueryType.hanzi
+      : query.trim().contains(
+          RegExp(r"^[\p{Script=Latn} '\-.]+$", unicode: true),
+        )
+      ? QueryType.latin
+      : QueryType.other;
 
   toJson() => name;
 }
@@ -20,29 +22,32 @@ class ResultNotFound {
   int queryLength;
   int tokenCount; // space-separated tokens
 
-  ResultNotFound(String query):
-      queryType = QueryType.fromQuery(query), queryLength = query.runes.length, tokenCount = query.split(RegExp(r'\s+')).length;
+  ResultNotFound(String query)
+    : queryType = QueryType.fromQuery(query),
+      queryLength = query.runes.length,
+      tokenCount = query.split(RegExp(r'\s+')).length;
 
   Map<String, dynamic> toJson() => {
-      'queryType': queryType.toJson(),
-      'queryLength': queryLength,
-      'tokenCount': tokenCount,
-    };
+    'queryType': queryType.toJson(),
+    'queryLength': queryLength,
+    'tokenCount': tokenCount,
+  };
 }
 
 class AnalyticsState {
   List<SearchResultType> searchResultTypesClicked = [];
   List<ResultNotFound> resultNotFounds = [];
 
-  AnalyticsState();
+  static const maxEvents = 512;
 
   void clickSearchResultType(SearchResultType searchResultType) {
-    searchResultTypesClicked.add(searchResultType);
+    if (searchResultTypesClicked.length < maxEvents) {
+      searchResultTypesClicked.add(searchResultType);
+    }
   }
 
   void addResultNotFound(ResultNotFound notFound) {
-    resultNotFounds.add(notFound);
-    print("Added result not found: ${notFound.toJson()}");
+    if (resultNotFounds.length < maxEvents) resultNotFounds.add(notFound);
   }
 
   List _compressEnumList<T extends Enum>(List<T> list) {
@@ -59,6 +64,7 @@ class AnalyticsState {
 
   void clear() {
     searchResultTypesClicked.clear();
+    resultNotFounds.clear();
   }
 
   Map<String, dynamic> toJson() {

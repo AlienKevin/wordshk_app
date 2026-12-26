@@ -1,5 +1,5 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 
 typedef OnTapLink = void Function(String entryVariant);
 typedef UpdateEntryIndex = void Function(int newIndex);

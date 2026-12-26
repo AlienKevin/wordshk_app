@@ -1,14 +1,11 @@
-import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
 
 import 'package:collection/collection.dart';
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
-import 'package:flutter_web_browser/flutter_web_browser.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:provider/provider.dart';
-import 'package:wordshk/constants.dart';
 import 'package:wordshk/models/entry_language.dart';
 import 'package:wordshk/models/search_result_type.dart';
 import 'package:wordshk/models/speech_rate.dart';
@@ -22,30 +19,12 @@ import 'models/search_bar_position.dart';
 import 'models/summary_def_language.dart';
 import 'src/rust/api/api.dart';
 
-void openLink(String url) async {
-  return FlutterWebBrowser.openWebPage(
-    url: url,
-    customTabsOptions: const CustomTabsOptions(
-      colorScheme: CustomTabsColorScheme.dark,
-      darkColorSchemeParams: CustomTabsColorSchemeParams(
-        toolbarColor: blueColor,
-        secondaryToolbarColor: whiteColor,
-        navigationBarColor: whiteColor,
-        navigationBarDividerColor: greyColor,
-      ),
-      shareState: CustomTabsShareState.on,
-      instantAppsEnabled: true,
-      showTitle: true,
-      urlBarHidingEnabled: true,
-    ),
-    safariVCOptions: const SafariViewControllerOptions(
-      barCollapsingEnabled: true,
-      preferredBarTintColor: blueColor,
-      preferredControlTintColor: whiteColor,
-      dismissButtonStyle: SafariViewControllerDismissButtonStyle.close,
-      modalPresentationCapturesStatusBarAppearance: true,
-    ),
-  );
+Future<void> openLink(String url) async {
+  final uri = Uri.parse(url);
+  if (!await launchUrl(uri, mode: LaunchMode.inAppBrowserView,
+      browserConfiguration: const BrowserConfiguration(showTitle: true))) {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
 }
 
 switchKeyboardType(FocusNode focusNode) {

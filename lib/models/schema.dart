@@ -8,7 +8,7 @@ import 'package:wordshk/models/sync_mode.dart';
 const bookmarksTable = 'bookmarks';
 const historyTable = 'history';
 
-Schema makeSchema({synced = bool}) {
+Schema makeSchema({required bool synced}) {
   String syncedName(String table) {
     if (synced) {
       return table;
@@ -52,8 +52,6 @@ switchToSyncedSchema(PowerSyncDatabase db, String userId) async {
 
   // needed to ensure that watches/queries are aware of the updated schema
   await db.refreshSchema();
-  await setSyncEnabled(true);
-
   await db.writeTransaction((tx) async {
     // Copy local-only data to the sync-enabled views
     await tx.execute(
@@ -67,4 +65,5 @@ switchToSyncedSchema(PowerSyncDatabase db, String userId) async {
     await tx.execute('DELETE FROM inactive_local_$bookmarksTable');
     await tx.execute('DELETE FROM inactive_local_$historyTable');
   });
+  await setSyncEnabled(true);
 }

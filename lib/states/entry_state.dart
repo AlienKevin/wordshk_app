@@ -1,27 +1,42 @@
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter/foundation.dart';
+import '../src/rust/api/api.dart' show Script, getEntryId;
 
-import '../src/rust/api/api.dart' show getEntryId;
-import 'language_state.dart';
+typedef EntryLookup = Future<int?> Function(
+    {required String query, required Script script});
 
 class EntryState extends ChangeNotifier {
-  String? selectedContent;
+  EntryState({EntryLookup lookup = getEntryId}) : _lookup = lookup;
+  final EntryLookup _lookup;
   int? entryId;
-  (String, int?)? entryIdCache;
+  (String, Script, int?)? _cached;
+  int _generation = 0;
 
-  void setSelectedContent(String? content, BuildContext context) async {
-    if (content != null) {
-      if (entryIdCache?.$1 == content) {
-        entryId = entryIdCache!.$2;
-      } else {
-        entryId = await getEntryId(
-            query: content, script: context.read<LanguageState>().getScript());
-        entryIdCache = (content, entryId);
-      }
-    } else {
-      entryId = null;
+  Future<void> setSelectedContent(String? content, Script script) async {
+    final generation = ++_generation;
+    // Invalidate the previous menu item immediately, including when a
+    // long-press changes selection while a dictionary query is pending.
+    _update(null);
+    if (content == null || content.isEmpty) return;
+    final cached = _cached;
+    if (cached != null && cached.$1 == content && cached.$2 == script) {
+      _update(cached.$3);
+      return;
     }
-    selectedContent = content;
+    final id = await _lookup(query: content, script: script);
+    if (generation != _generation) return;
+    _cached = (content, script, id);
+    _update(id);
+  }
+
+  void _update(int? value) {
+    if (entryId == value) return;
+    entryId = value;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    ++_generation;
+    super.dispose();
   }
 }

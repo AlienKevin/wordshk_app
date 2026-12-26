@@ -1,18 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:archive/archive_io.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_fgbg/flutter_fgbg.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_portal/flutter_portal.dart';
 import 'package:go_router/go_router.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' show join;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -52,7 +50,6 @@ import 'package:wordshk/pages/verify_otp_page.dart';
 import 'package:wordshk/src/rust/api/api.dart';
 import 'package:wordshk/src/rust/frb_generated.dart';
 import 'package:wordshk/states/analytics_settings_state.dart';
-import 'package:wordshk/states/analytics_state.dart';
 import 'package:wordshk/states/auto_paste_search_state.dart';
 import 'package:wordshk/states/bookmark_state.dart';
 import 'package:wordshk/states/entry_eg_font_size_state.dart';
@@ -71,16 +68,16 @@ import 'package:wordshk/states/speech_rate_state.dart';
 import 'package:wordshk/utils.dart';
 import 'package:wordshk/widgets/scaffold_with_bottom_navigation.dart';
 import 'package:wordshk/states/text_size_state.dart';
-import 'package:wordshk/app_config.dart';
 import 'package:wordshk/models/schema.dart';
 import 'package:wordshk/models/sync_mode.dart';
-import 'package:wordshk/models/schema.dart';
 
 import 'package:wordshk/powersync.dart' as powersync;
 
 import 'aws_service.dart';
 import 'constants.dart';
 import 'device_info.dart';
+import 'dictionary_cache.dart';
+import 'dictionary_links.dart';
 import 'models/embedded.dart';
 import 'states/player_state.dart';
 
@@ -97,94 +94,37 @@ final AwsService awsService = AwsService();
 final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
 
-final AnalyticsState analyticsState = AnalyticsState();
-bool sentryEnabled = false;
+Future<void> main() => runMyApp();
 
-FutureOr<SentryEvent?> beforeSend(SentryEvent event, Hint hint) async {
-  if (sentryEnabled) {
-    return event;
-  } else {
-    return null;
-  }
-}
-
-Future<Uint8List?> getZippedDict(String dictPath) async {
-  if (await File(dictPath).exists()) {
-    try {
-      Database db = await openDatabase(dictPath);
-      final metadata = await db.query('rich_dict_metadata');
-      final version = metadata.firstWhere((row) => row['key'] == 'version');
-      if (version['value'] != (await PackageInfo.fromPlatform()).version) {
-        debugPrint(
-            "Got a newer version of dictionary database.\nReplacing the old version with the new one...");
-      } else {
-        // Same version, no need to replace
-        return null;
-      }
-    } catch (e) {
-      debugPrint('Error opening database: $e');
-      debugPrint('Generating a new dictionary database...');
-    }
-  }
-  final bytes = await rootBundle.load('assets/dict.db.gz');
-  return Uint8List.sublistView(bytes);
-}
-
-main() async {
-  // Avoid errors caused by flutter upgrade.
+Future<void> runMyApp({bool? firstTimeUser, Language? language}) async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Start unzipping dict
-  String cacheDir = (await getApplicationCacheDirectory()).path;
+  final cacheDir = (await getApplicationCacheDirectory()).path;
   final dictPath = join(cacheDir, 'dict.db');
-  final dictZip = await getZippedDict(dictPath);
-
+  await prepareDictionary(File(dictPath));
   await RustLib.init();
-  createLogStream().listen((msg) {
-    print('[rust]: $msg');
-  });
+  if (kDebugMode) {
+    createLogStream().listen((msg) => debugPrint('[rust]: $msg'));
+  }
+  await initApi(dictPath: dictPath, dictZip: Uint8List(0));
 
   isPhone = await getIsPhone();
-
-  // Turn off landscape mode on phones
-
   if (isPhone) {
-    await SystemChrome.setPreferredOrientations(
-      [DeviceOrientation.portraitUp],
-    );
+    await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   }
-
-  await openSyncModeDatabase(); // Special sqlite used to determine config for the PowerSync database
+  await openSyncModeDatabase();
   await powersync.openDatabase();
-
-  return runMyApp(dictPath: dictPath, dictZip: dictZip);
-}
-
-void runMyApp(
-    {required String dictPath,
-    Uint8List? dictZip,
-    bool? firstTimeUser,
-    Language? language}) async {
-  await initApi(dictPath: dictPath, dictZip: dictZip ?? Uint8List(0));
 
   final prefs = await SharedPreferences.getInstance();
   if (kDebugMode) {
     print("Opening database...");
   }
 
-  WidgetsFlutterBinding.ensureInitialized(); // mandatory when awaiting on main
   final bool firstTimeUser_ =
       firstTimeUser ?? (prefs.getBool("firstTimeUser") ?? true);
 
   if (language != null) {
     prefs.setInt("language", language.index);
-  }
-
-  // Set UserId if not set
-  if (prefs.getString("userId") == null) {
-    var uuid = const Uuid();
-    var v4Crypto = uuid.v4(config: V4Options(null, CryptoRNG()));
-    await prefs.setString("userId", v4Crypto);
   }
 
   initializeRouter(firstTimeUser_, prefs);
@@ -193,7 +133,7 @@ void runMyApp(
     MultiProvider(
       providers: [
         ChangeNotifierProvider<AnalyticsSettingsState>(
-            create: (_) => AnalyticsSettingsState(prefs)),
+            create: (_) => AnalyticsSettingsState(prefs), lazy: false),
         ChangeNotifierProvider<AutoPasteSearchState>(
             create: (_) => AutoPasteSearchState(prefs)),
         ChangeNotifierProvider<SearchQueryState>(
@@ -231,74 +171,41 @@ void runMyApp(
   );
 }
 
-EntryPage entryPageBuilder(BuildContext context, GoRouterState state) {
-  final entryId = int.parse(state.pathParameters['entryId']!);
-  final key = state.uri.queryParameters['key'] == null
-      ? null
-      : int.parse(state.uri.queryParameters['key']!);
-  final showFirstEntryInGroupInitially =
-      state.uri.queryParameters['showFirstInGroup'] == "true";
-  final defIndex = state.uri.queryParameters['defIndex'] == null
-      ? null
-      : int.parse(state.uri.queryParameters['defIndex']!);
-  final egIndex = state.uri.queryParameters['egIndex'] == null
-      ? null
-      : int.parse(state.uri.queryParameters['egIndex']!);
-  final embedded = state.uri.queryParameters['embedded'] == null
-      ? Embedded.topLevel
-      : Embedded.values.byName(state.uri.queryParameters['embedded']!);
-
-  // debugPrint("Going to entry $entryId");
-  // debugPrint("showFirstEntryInGroupInitially: $showFirstEntryInGroupInitially");
-  // debugPrint("embedded: $embedded");
-  // debugPrint("defIndex: $defIndex");
-
+Widget entryPageBuilder(BuildContext context, GoRouterState state) {
+  final entryId = dictionaryId(state.pathParameters['entryId']);
+  if (entryId == null) {
+    return EntryNotPublishedPage(entryVariant: state.pathParameters['entryId'] ?? '');
+  }
+  final params = state.uri.queryParameters;
+  final key = int.tryParse(params['key'] ?? '');
   return EntryPage(
-    key: key == null ? null : ValueKey(key),
+    key: ValueKey((entryId, key)),
     id: entryId,
-    showFirstEntryInGroupInitially: showFirstEntryInGroupInitially,
-    defIndex: defIndex,
-    egIndex: egIndex,
-    embedded: embedded,
+    showFirstEntryInGroupInitially: params['showFirstInGroup'] == 'true',
+    defIndex: int.tryParse(params['defIndex'] ?? ''),
+    egIndex: int.tryParse(params['egIndex'] ?? ''),
+    embedded: Embedded.values.asNameMap()[params['embedded']] ?? Embedded.topLevel,
   );
 }
 
-Future<String> redirectZidinV(BuildContext context, GoRouterState state) async {
-  if (state.uri.hasFragment) {
-    final fragment = state.uri.fragment;
-    if (fragment.startsWith('w')) {
-      final id = fragment.substring(1);
-      return '/entry/id/$id?key=$id';
-    } else {
-      Sentry.captureMessage(
-          'Fragment ${state.uri.fragment} does not start with a w');
-    }
-  }
-  final id = state.pathParameters['entryId'];
-  return '/entry/id/$id?key=$id';
+String redirectZidinV(BuildContext context, GoRouterState state) {
+  final id = fragmentEntryId(state.uri) ??
+      dictionaryId(state.pathParameters['entryId']);
+  return id == null ? '/' : '/entry/id/$id?key=$id';
 }
 
 Future<String> redirectZidinVariant(
     BuildContext context, GoRouterState state) async {
-  if (state.uri.hasFragment) {
-    final fragment = state.uri.fragment;
-    if (fragment.startsWith('w')) {
-      final id = fragment.substring(1);
-      return '/entry/id/$id?key=$id';
-    } else {
-      Sentry.captureMessage(
-          'Fragment ${state.uri.fragment} does not start with a w');
-    }
+  final fragmentId = fragmentEntryId(state.uri);
+  if (fragmentId != null) {
+    return '/entry/id/$fragmentId?key=$fragmentId';
   }
-
   final entryVariant = state.pathParameters['entryVariant']!;
-  return getEntryId(query: entryVariant, script: Script.traditional).then((id) {
-    if (id == null) {
-      return '/entry/not-published/$entryVariant';
-    } else {
-      return '/entry/id/$id?key=$id&showFirstInGroup=true';
-    }
-  });
+  final id = await getEntryId(query: entryVariant, script: Script.traditional);
+  if (id == null) {
+    return '/entry/not-published/${Uri.encodeComponent(entryVariant)}';
+  }
+  return '/entry/id/$id?key=$id&showFirstInGroup=true';
 }
 
 initializeRouter(bool firstTimeUser, SharedPreferences prefs) {
@@ -460,7 +367,7 @@ initializeRouter(bool firstTimeUser, SharedPreferences prefs) {
                 ]),
           ])
     ],
-    observers: [SentryNavigatorObserver()],
+    observers: [SentryNavigatorObserver(routeNameExtractor: diagnosticRoute)],
   );
 }
 
@@ -476,6 +383,7 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
+  bool _sendingAnalytics = false;
   final Map<int, Color> blueColorMap = {
     50: blueColor,
     100: blueColor,
@@ -619,8 +527,13 @@ class _MyAppState extends State<MyApp> {
   Widget build(BuildContext context) {
     return FGBGNotifier(
       onEvent: (event) async {
-        if (event == FGBGType.background &&
-            context.read<AnalyticsSettingsState>().enabled == true) {
+        if (!kReleaseMode || event != FGBGType.background ||
+            _sendingAnalytics || !mounted) return;
+        final analytics = context.read<AnalyticsSettingsState>();
+        if (!analytics.enabled) return;
+        final request = analytics.generation;
+        _sendingAnalytics = true;
+        try {
           final language = context.read<LanguageState>().language;
           final romanization =
               context.read<RomanizationState>().romanization.name;
@@ -630,23 +543,26 @@ class _MyAppState extends State<MyApp> {
           final numHistory = context.read<HistoryState>().items.length;
           final entryEgFontSize = context.read<EntryEgFontSizeState>().size;
 
-          final prefs = await SharedPreferences.getInstance();
-          final lastSyncTime = prefs.getString("analyticsSyncTime");
+          final prefs = widget.prefs;
+          final lastSyncTime =
+              DateTime.tryParse(prefs.getString("analyticsSyncTime") ?? "");
           final timeNow = DateTime.now().toUtc();
           final timeNowString = timeNow.toIso8601String();
-          if (/*kReleaseMode &&*/
-              lastSyncTime != null &&
-                  timeNow.difference(DateTime.parse(lastSyncTime)).inHours <
-                      12) {
-            return;
+          if (lastSyncTime != null &&
+              timeNow.difference(lastSyncTime).inHours < 12) return;
+
+          final device = await getDeviceInfo();
+          if (!analytics.permits(request)) return;
+          final userId = prefs.getString("userId") ??
+              const Uuid().v4(config: V4Options(null, CryptoRNG()));
+          if (!prefs.containsKey("userId")) {
+            await prefs.setString("userId", userId);
           }
-          Map<String, dynamic> message = {
-            // Use a fixed UserId for debugging
-            "UserId": kDebugMode
-                ? "f16dfa0a-f7b2-4f13-bb33-676e09788819"
-                : prefs.getString("userId")!,
+          if (!analytics.permits(request)) return;
+          final message = {
+            "UserId": userId,
             "Timestamp": timeNowString,
-            "deviceInfo": await getDeviceInfo(),
+            "deviceInfo": device,
             "language": language,
             "textSize": textSize,
             "romanization": romanization,
@@ -654,14 +570,18 @@ class _MyAppState extends State<MyApp> {
             "numBookmarks": numBookmarks,
             "numHistory": numHistory,
             "entryEgFontSize": entryEgFontSize,
-            ...analyticsState.toJson(),
+            ...analytics.events.toJson(),
           };
-          final ok = await awsService.sendMessage(jsonEncode(message));
-          if (ok) {
-            // Clear analytics state if successfully sent
-            analyticsState.clear();
-            prefs.setString("analyticsSyncTime", timeNowString);
+          final ok = await awsService.sendMessage(jsonEncode(message),
+              permitted: () => analytics.permits(request));
+          if (ok && analytics.permits(request)) {
+            analytics.events.clear();
+            await prefs.setString("analyticsSyncTime", timeNowString);
           }
+        } catch (_) {
+          // The next background transition can retry optional diagnostics.
+        } finally {
+          _sendingAnalytics = false;
         }
       },
       child: Portal(child: Builder(builder: (context) {

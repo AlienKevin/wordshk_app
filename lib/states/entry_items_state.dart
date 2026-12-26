@@ -27,7 +27,6 @@ class EntryItemsState extends ChangeNotifier {
   List<int> get items => _items;
 
   void watchChanges() {
-    debugPrint('entry_items_state.dart: watchChanges');
     _subscription?.cancel();
     _subscription = db
         .watch('SELECT * FROM $tableName ORDER BY time DESC')
@@ -35,8 +34,6 @@ class EntryItemsState extends ChangeNotifier {
       _items = removeDuplicates(
           results.map((row) => row['entry_id'] as int).toList());
       notifyListeners();
-      debugPrint(
-          "$tableName changed and now has ${_items.length} items (${results.length} before deduplication)");
     });
   }
 
@@ -78,9 +75,9 @@ class EntryItemsState extends ChangeNotifier {
 
   Future<void> toggleItem(int entryId) async {
     if (isItemInStore(entryId)) {
-      removeItem(entryId);
+      await removeItem(entryId);
     } else {
-      addItem(entryId);
+      await addItem(entryId);
     }
   }
 

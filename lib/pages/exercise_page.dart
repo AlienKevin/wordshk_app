@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart' hide NavigationDrawer;
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:wordshk/states/exercise_introduction_state.dart';

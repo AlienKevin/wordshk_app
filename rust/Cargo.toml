@@ -9,7 +9,6 @@ flutter_rust_bridge = "=2.6.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 parking_lot = "0.12.2"
-openssl = { version = "*", features = ["vendored"] }
 csv = "1.3.0"
 once_cell = "1.19.0"
 simplelog = "0.12.1"
@@ -19,6 +18,11 @@ regex = "1.5.5"
 flate2 = "1.0.30"
 itertools = "0.13.0"
 #anyhow = { version = "1.0.79", features = ["backtrace"] }
+
+# Android needs vendored OpenSSL for the dictionary library's native TLS.
+# On iOS native-tls already uses Apple's platform APIs.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+openssl = { version = "*", features = ["vendored"] }
 
 [lib]
 crate-type = ["cdylib", "staticlib"]

@@ -13,47 +13,44 @@ words.hk dictionary for Android and iOS
 
 # Setup
 
-1. Install Flutter by following the official doc: https://docs.flutter.dev/get-started/install
+Use the Flutter version pinned by `.fvmrc` (3.50.4 for this patch) and stable Rust.
+Install Android SDK platform 36, build tools 36.0.0, NDK 28.2.13676358 and a
+JDK supported by Gradle 9.5 and AGP 9.3. Use JDK 21 or 23 for Gradle. The
+Android app compiles to Java 17 and targets ARM64 devices running API 29+.
+Use Xcode with the iOS 26 or newer SDK and CocoaPods on macOS. The minimum
+iOS version is 15.5 for the current ML Kit libraries.
 
-2. Download and install Android Studio to develop for Android: https://developer.android.com/studio
-
-3. Start Android Studio, and go through the ‘Android Studio Setup Wizard’. This installs the latest Android SDK, Android SDK Command-line Tools, and Android SDK Build-Tools, which are required by Flutter when developing for Android.
-
-4. Run `flutter doctor` to confirm your installation is working. You should see some output like below.
-At a minimum you should have [✓] Flutter and [✓] Android toolchain to develop for Android, the other check marks are optional.
-```
-[✓] Flutter (Channel stable, 3.19.3, on Ubuntu 20.04.6 LTS 6.2.0-1019-azure, locale C.UTF-8)
-[✓] Android toolchain - develop for Android devices (Android SDK version 34.0.0)
-[✗] Chrome - develop for the web (Cannot find Chrome executable at google-chrome)
-    ...
-[✗] Linux toolchain - develop for Linux desktop
-    ...
-[!] Android Studio (not installed)
-[✓] Connected device (1 available)
-[✓] Network resources
+```sh
+flutter pub get
+rustup target add aarch64-linux-android
+# On a Mac, add the targets for iOS device and simulator builds.
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+flutter test
 ```
 
-If you want to build for iOS, you are required to use a Mac. You will need the latest version of Xcode as well.
+The Rust bridge is checked in. Regenerate it only for an API change using
+the matching Flutter Rust Bridge code generator. For an Apple Silicon
+simulator, run the following after dependency installation and again after
+`flutter clean`. The helper verifies the pinned simulator slices. Device
+builds continue to use the Google libraries from CocoaPods.
 
-3. Run the `setup.sh` at the root of this project to install the Rust backend.
+```sh
+(cd ios && ruby prepare_simulator.rb && pod install)
+flutter run -d "$SIMULATOR_ID"
+```
 
-4. Run `flutter run` to run the app, or
-   * `flutter build appbundle` to create an Android app bundle
-   * `flutter build apk` to build an Android APK
-   * `flutter build ios` to build for iOS
+Test the native search against the packaged dictionary as well as the unit fixtures.
 
-Notes:
-1. Build command for F-Droid (which forbids proprietary components like Google's MLKit):
-   `flutter build appbundle --flavor foss`
-2. Build command for Huawei AppGallery (which forbids sensitive content):
-   `flutter build appbundle --flavor huawei`
-3. Build command for Google Play Store (full version):
-   `flutter build appbundle --flavor full`
-
+```sh
+db=$(mktemp)
+gzip -dc assets/dict.db.gz > "$db"
+WORDSHK_TEST_DB="$db" cargo test --manifest-path rust/Cargo.toml --locked --release -- --include-ignored
+rm "$db"
+```
 
 # Release Checklist
 1. Bump app version in `pubspec.yaml`
-2. Open the wordshk-tools project and update the app version in `examples/export_sqlite_db/src/main.rs`:
+2. For code-only patches, reuse the existing dictionary and skip to step 5. For dictionary updates, open the wordshk-tools project and update the dictionary version in `examples/export_sqlite_db/src/main.rs`:
    ```
    - api.export_dict_as_sqlite_db(&dict_path, "{old_version}")
    + api.export_dict_as_sqlite_db(&dict_path, "{new_version}")
@@ -68,23 +65,38 @@ Notes:
       cargo run --release
       gzip app_tmp/dict.db
       ```
-      Copy the two files back to this project. Copy the `dict.db.gz` back to `assets/`.
+      Copy `dict.db.gz` back to `assets/`. Set `bundledDictionaryVersion` in `lib/dictionary_cache.dart` to the exact `rich_dict_metadata` version, including the build number.
 4. Generate TTS recordings for new sentences
    a. Regenerate `dict.json` by going to `examples/export_json_dict` and run `cargo run --release`
    b. Copy the generated `app_tmp/dict.json` to project root
    c. Generate TTS by going to `tts/`, activate conda environment `conda activate wordshk`, and run `python tts.py`
    d. Upload newly generated audios to Alicloud OSS bucket by running `python upload_to_bucket.py`
-5. Build iOS and Android binaries:
-   ```
-   flutter clean
+5. Configure Android signing using local `android/key.properties` and
+   a private keystore outside version control. For iOS, use the existing
+   team, bundle ID and distribution identity. Build each store separately.
+
+   ```sh
    flutter pub get
-   cd ios/
-   pod install
-   cd ..
-   # Go to Xcode and Product -> Archive
-   flutter build appbundle --flavor full
+   flutter build appbundle --flavor full --target-platform android-arm64 --release
+   flutter build apk --flavor huawei --target-platform android-arm64 --release
+   (cd ios && pod install)
+   flutter build ipa --release
    ```
-6. TAG the commit for F-droid.
+
+   Without an Apple distribution identity, `flutter build ipa --release --no-codesign`
+   produces an unsigned archive for local inspection. Verify the signing
+   certificates, Android manifest, 16 KB ZIP and ELF alignment, iOS privacy
+   manifests and an in-place upgrade before distribution. Exercise handwriting
+   on the optimized Android release to check native initialization and model
+   download. Tap pronunciation three times during a cold start and check the
+   device log for unhandled interruptions.
+
+   Keep Flutter's integration test plugin out of the shipped app. Use a
+   disposable checkout for device tests that add integration_test. The
+   iOS registrant in this Flutter version includes development-only plugins
+   even in release builds.
+
+6. Keep the separate `foss` flavor and tagging workflow for F-Droid releases.
 
 # Normalize jyutping syllable audios
 

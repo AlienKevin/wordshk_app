@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide SearchBar, NavigationDrawer;
 import 'package:flutter/services.dart';
 import 'package:flutter_fgbg/flutter_fgbg.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:flutter_keyboard_visibility/flutter_keyboard_visibility.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -23,12 +23,13 @@ import 'package:wordshk/widgets/digital_ink_view.dart';
 import 'package:wordshk/widgets/search_bar.dart';
 
 import '../constants.dart';
-import '../main.dart';
+import '../states/analytics_settings_state.dart';
 import '../models/input_mode.dart';
 import '../models/search_result_type.dart';
 import '../models/summary_def_language.dart';
 import '../states/bookmark_state.dart';
 import '../states/language_state.dart';
+import '../states/latest_search.dart';
 import '../states/romanization_state.dart';
 import '../states/search_query_state.dart';
 import '../utils.dart';
@@ -51,7 +52,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   List<EnglishSearchResult> englishSearchResults = [];
   List<SearchResultType> searchResultOrder = [];
   List<EgSearchResult> egSearchResults = [];
-  int lastSearchStartTime = 0;
+  final _search = LatestSearch<CombinedSearchResults>();
+  String? _submittedQuery;
   bool finishedSearch = false;
   bool isSearchResultsEmpty = false;
   bool queryEmptied = true;
@@ -85,6 +87,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
           );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       if (context.read<AutoPasteSearchState>().autoPasteSearch) {
         autoPasteSearch();
       }
@@ -95,6 +98,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         doSearch(query, context);
       }
       context.read<InputModeState>().setOnDone(() {
+        if (!mounted) return;
         onSearchSubmitted(
             context.read<SearchQueryState>().query, getEmbedded());
       });
@@ -106,6 +110,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       return;
     }
 
+    if (!finishedSearch) {
+      _submittedQuery = query;
+      return;
+    }
     if (prSearchResults.isNotEmpty || englishSearchResults.isNotEmpty) {
       return;
     }
@@ -131,19 +139,13 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   autoPasteSearch() {
     Clipboard.getData("text/plain").then((value) {
-      if (kDebugMode) {
-        debugPrint("Clipboard text: ${value?.text}");
-      }
+      if (!mounted) return;
       if (value != null && value.text != null) {
         final text = value.text!.replaceAll('\n', '');
         final tokenCounts = countTokens(text);
         if (tokenCounts.total < 12 &&
             tokenCounts.english <= 5 &&
             text.characters.length <= 30) {
-          if (kDebugMode) {
-            debugPrint(
-                "Replacing query text: ${context.read<SearchQueryState>().query}");
-          }
           context.read<SearchQueryState>().clear();
           context.read<SearchQueryState>().typeString(text);
         } else if (Platform.isIOS && text != previousClipboardText) {
@@ -193,13 +195,14 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       onEvent: (FGBGType value) async {
         if (value == FGBGType.foreground &&
             context.read<AutoPasteSearchState>().autoPasteSearch) {
-          debugPrint("App is in the foreground");
           // Your app cannot access clipboard data on Android 10 or higher unless it currently has focus.
           // So we have to wait until the widget is rendered to access the clipboard data.
           // https://stackoverflow.com/questions/65465361/null-from-clipboard
           // https://developer.android.com/about/versions/10/privacy/changes#clipboard-data
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            autoPasteSearch();
+            if (mounted && context.read<AutoPasteSearchState>().autoPasteSearch) {
+              autoPasteSearch();
+            }
           });
         }
       },
@@ -307,12 +310,15 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       ]));
 
   void _clearSearchResults() {
+    _search.cancel();
+    _submittedQuery = null;
     setState(() {
-      variantSearchResults.clear();
-      mandarinVariantSearchResults.clear();
-      prSearchResults.clear();
-      englishSearchResults.clear();
-      egSearchResults.clear();
+      searchResultOrder = [];
+      variantSearchResults = [];
+      mandarinVariantSearchResults = [];
+      prSearchResults = [];
+      englishSearchResults = [];
+      egSearchResults = [];
       finishedSearch = false;
     });
   }
@@ -324,22 +330,18 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     if (query.isEmpty) {
       _clearSearchResults();
     } else {
-      final searchStartTime = DateTime.now().millisecondsSinceEpoch;
-      setState(() {
-        finishedSearch = false;
-        lastSearchStartTime = searchStartTime;
-      });
+      _submittedQuery = null;
+      setState(() => finishedSearch = false);
       final script = context.read<LanguageState>().getScript();
       final romanization = context.read<RomanizationState>().romanization;
 
-      combinedSearch(
+      _search.run(
+          () => combinedSearch(
               capacity: 100,
               query: query,
               script: script,
-              romanization: romanization)
-          .then((results) {
-        if (!context.mounted) return;
-        if (searchStartTime >= lastSearchStartTime) {
+              romanization: romanization), (results) {
+          if (!mounted) return;
           if (appFlavor == "huawei") {
             // Hide sensitive results
             final filteredPrResults = (
@@ -422,7 +424,20 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
             finishedSearch = true;
           });
-        }
+          if (_submittedQuery == query) {
+            _submittedQuery = null;
+            if (ModalRoute.of(context)?.isCurrent == true) {
+              onSearchSubmitted(query, getEmbedded());
+            }
+          }
+      }, (error, stack) {
+        if (!mounted) return;
+        _clearSearchResults();
+        FlutterError.reportError(FlutterErrorDetails(
+            exception: error, stack: stack, library: 'dictionary search'));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(AppLocalizations.of(context)!.searchUnavailable),
+        ));
       });
     }
   }
@@ -820,7 +835,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                 ...showDefSummary(
                     context,
                     switch (watchSummaryDefLanguage(context)) {
-                      SummaryDefLanguage.english => [result.eng],
+                      SummaryDefLanguage.english => [result.eng.isEmpty ? result.yue : result.eng],
                       SummaryDefLanguage.cantonese => [result.yue]
                     },
                     textStyle.copyWith(
@@ -944,7 +959,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             setState(() {
               selectedSearchResultEntryPage = entryPage;
             });
-            analyticsState.clickSearchResultType(resultType);
+            context.read<AnalyticsSettingsState>().recordClick(resultType);
             if (embedded != Embedded.embedded) {
               context.push(
                   "/entry/id/$id?showFirstInGroup=$showFirstEntryInGroupInitially${defIndex == null ? "" : "&defIndex=$defIndex"}${egIndex == null ? "" : "&egIndex=$egIndex"}&embedded=${embedded.name}");
@@ -971,6 +986,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _search.cancel();
     _searchResultScrollController.dispose();
     _searchResultTabController.dispose();
     _historyAndBookmarksTabController.dispose();

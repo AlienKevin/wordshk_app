@@ -1,6 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' hide Ink;
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:flutter_platform_widgets/flutter_platform_widgets.dart';
 import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart';
 import 'package:provider/provider.dart';
@@ -37,11 +37,29 @@ class DigitalInkViewFullState extends State<DigitalInkViewFull> {
   late final DigitalInkRecognizer _digitalInkRecognizer =
       DigitalInkRecognizer(languageCode: _language);
   final Ink _ink = Ink();
+  late Future<DownloadEndStatus> _download = _ensureModel();
+  int _recognition = 0;
+
+  Future<DownloadEndStatus> _ensureModel() async {
+    try {
+      if (await _modelManager.isModelDownloaded(_language)) {
+        return DownloadEndStatus.success;
+      }
+      if (mounted && await _modelManager.downloadModel(_language)) {
+        return DownloadEndStatus.success;
+      }
+    } catch (_) {
+      // Offline devices can retry from the existing error panel.
+    }
+    return DownloadEndStatus.failure;
+  }
+
   List<StrokePoint> _points = [];
   final List<String> _recognizedCharacters = [];
 
   @override
   void dispose() {
+    _recognition++;
     _digitalInkRecognizer.close();
     super.dispose();
   }
@@ -73,8 +91,7 @@ class DigitalInkViewFullState extends State<DigitalInkViewFull> {
                 children: [
                   TextButton(
                     onPressed: () {
-                      // rebuild FutureBuilder<DownloadEndStatus>
-                      setState(() {});
+                      setState(() => _download = _ensureModel());
                     },
                     child: Text(AppLocalizations.of(context)!.tryAgain,
                         style: Theme.of(context).textTheme.bodySmall!.copyWith(
@@ -123,6 +140,7 @@ class DigitalInkViewFullState extends State<DigitalInkViewFull> {
         Positioned.fill(
           child: GestureDetector(
             onPanStart: (DragStartDetails details) {
+              _recognition++;
               _ink.strokes.add(Stroke());
             },
             onPanUpdate: (DragUpdateDetails details) {
@@ -203,16 +221,7 @@ class DigitalInkViewFullState extends State<DigitalInkViewFull> {
     );
 
     return FutureBuilder<DownloadEndStatus>(
-        future: _modelManager.isModelDownloaded(_language).then((isDownloaded) {
-          if (!isDownloaded) {
-            return _modelManager.downloadModel(_language).then((isDownloaded) =>
-                isDownloaded
-                    ? DownloadEndStatus.success
-                    : DownloadEndStatus.failure);
-          } else {
-            return DownloadEndStatus.success;
-          }
-        }),
+        future: _download,
         builder:
             (BuildContext context, AsyncSnapshot<DownloadEndStatus> snapshot) =>
                 (snapshot.hasData
@@ -223,6 +232,7 @@ class DigitalInkViewFullState extends State<DigitalInkViewFull> {
   }
 
   void _clearPad() {
+    _recognition++;
     setState(() {
       _ink.strokes.clear();
       _points.clear();
@@ -231,25 +241,24 @@ class DigitalInkViewFullState extends State<DigitalInkViewFull> {
   }
 
   Future<void> _recognizeCharacter() async {
+    final request = ++_recognition;
     try {
       final rawCandidates = await _digitalInkRecognizer.recognize(_ink);
+      if (!mounted || request != _recognition) return;
       final candidates = rawCandidates
-          .where((candidate) => candidate.text.length == 1)
+          .where((candidate) => candidate.text.runes.length == 1)
           .take(6)
           .map((candidate) => candidate.text)
           .toList();
-      _recognizedCharacters.clear();
-      _recognizedCharacters.addAll(candidates);
+      setState(() {
+        _recognizedCharacters.clear();
+        _recognizedCharacters.addAll(candidates);
+      });
       if (candidates.isNotEmpty) {
         widget.typeCharacter(candidates[0]);
       }
-      setState(() {});
-    } catch (e) {
-      // do nothing
-
-      // ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      //   content: Text(e.toString()),
-      // ));
+    } catch (_) {
+      // Keep the strokes and let the user continue writing.
     }
   }
 }

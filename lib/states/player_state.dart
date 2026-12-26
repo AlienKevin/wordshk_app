@@ -4,245 +4,180 @@ import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:collection/collection.dart';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart';
-import 'package:just_audio/just_audio.dart';
-import 'package:sentry/sentry_io.dart';
-import 'package:wordshk/states/speech_rate_state.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
+import 'package:just_audio/just_audio.dart';
+import 'package:wordshk/states/speech_rate_state.dart';
 
 import '../models/player.dart';
 import '../models/speech_rate.dart';
 
 class PlayerState with ChangeNotifier {
-  Completer<AudioPlayer> onlineTtsPlayer = Completer();
-  Completer<AudioPlayer> syllablesPlayer = Completer();
-  Completer<AudioPlayer> urlPlayer = Completer();
-  Completer<AudioSession> session = Completer();
+  PlayerState();
+
+  @visibleForTesting
+  PlayerState.withAudioPlayer(AudioPlayer player) : _audio = player;
+
+  AudioPlayer? _audio;
+  Future<void>? _configuration;
+  StreamSubscription<AudioInterruptionEvent>? _interruptions;
+  StreamSubscription<void>? _headphones;
   Player? currentPlayer;
-  bool playerStoppedDueToSwitch = false;
+  int _request = 0;
+  bool _disposed = false;
 
-  PlayerState() {
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final sessionValue = await AudioSession.instance;
-      await sessionValue.configure(const AudioSessionConfiguration.speech());
-      sessionValue.interruptionEventStream.listen((event) async {
-        if (event.begin) {
-          switch (event.type) {
-            case AudioInterruptionType.duck:
-            case AudioInterruptionType.pause:
-            case AudioInterruptionType.unknown:
-              // Another app started playing audio and we should pause.
-              await stop();
-              break;
-          }
-        } else {
-          switch (event.type) {
-            case AudioInterruptionType.duck:
-            case AudioInterruptionType.pause:
-            case AudioInterruptionType.unknown:
-              // The interruption ended but we should not resume.
-              // For now we don't resume and let the user manually replays.
-              await stop();
-              break;
-          }
-        }
-      });
-      session.complete(sessionValue);
+  Future<void> _configure() async {
+    final session = await AudioSession.instance;
+    if (_disposed) return;
+    const configuration = AudioSessionConfiguration.speech();
+    await session.configure(configuration);
+    if (_disposed) return;
 
-      syllablesPlayer.complete(AudioPlayer());
-      urlPlayer.complete(AudioPlayer());
-      onlineTtsPlayer.complete(AudioPlayer());
-    });
-  }
-
-  Future<bool> play(Player newPlayer, SpeechRateState speechRateState) async {
-    if (currentPlayer != null) {
-      await stopHelper();
-      if (currentPlayer == newPlayer) {
-        currentPlayer = null;
-        notifyListeners();
-        playerStoppedDueToSwitch = false;
-        return true; // break
-      } else {
-        playerStoppedDueToSwitch = true;
-      }
-    }
-    currentPlayer = newPlayer;
-    notifyListeners();
-    switch (newPlayer) {
-      case OnlineTtsPlayer():
-        await onlineTtsPlay(newPlayer, speechRateState);
-        break;
-      case SyllablesPlayer():
-        await syllablesPlay(newPlayer, speechRateState);
-        break;
-      case UrlPlayer():
-        await urlPlay(newPlayer);
-        break;
-    }
-    return false;
-  }
-
-  refreshPlayerState() async {
-    await stop();
-    currentPlayer = null;
-    playerStoppedDueToSwitch = false;
-    notifyListeners();
-  }
-
-  Future<void> urlPlay(UrlPlayer player) async {
-    final player_ = await urlPlayer.future;
-    await player_.setUrl(player.url);
-
-    player_.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
-        if (!playerStoppedDueToSwitch) {
-          currentPlayer = null;
-          notifyListeners();
-        } else {
-          playerStoppedDueToSwitch = false;
-        }
-      }
-    });
-
-    await player_.play();
-  }
-
-  Future<void> syllablesPlay(
-      SyllablesPlayer player, SpeechRateState speechRateState) async {
+    // Apply the speech attributes once, before the first load. The plugin's
+    // asynchronous listener can race a rapid second tap during activation.
+    final audio = AudioPlayer(
+      handleInterruptions: false,
+      androidApplyAudioAttributes: false,
+    );
     try {
-      await (await syllablesPlayer.future)
-          .setAudioSource(ConcatenatingAudioSource(
-              children: player.prs
-                  .mapIndexed((index, syllables) => [
-                        ...syllables.map((syllable) => AudioSource.uri(Uri.parse(
-                            "asset:///assets/jyutping_female/$syllable.mp3"))),
-                        ...(index == player.prs.length - 1
-                            ? <AudioSource>[]
-                            : [
-                                AudioSource.uri(Uri.parse(
-                                    "asset:///assets/silence_800ms.mp3"))
-                              ])
-                      ])
-                  .expand((syllable) => syllable)
-                  .toList()));
-    } on PlayerException catch (e) {
-      if (kDebugMode) {
-        print(
-            "player_state[syllable audio load error]: error code=${e.code} message=${e.message}");
+      final attributes = configuration.androidAudioAttributes;
+      if (Platform.isAndroid && attributes != null) {
+        await audio.setAndroidAudioAttributes(attributes);
       }
-      currentPlayer = null;
-      notifyListeners();
-      Sentry.captureMessage(
-          "player_state[syllable audio load error]: error code=${e.code} message=${e.message}");
-    } on PlayerInterruptedException catch (e) {
-      // This call was interrupted since another audio source was loaded or the
-      // player was stopped or disposed before this audio source could complete
-      // loading.
-      if (kDebugMode) {
-        print("player_state[syllable audio load interrupted]: ${e.message}");
-      }
-      currentPlayer = null;
-      notifyListeners();
-    } catch (e) {
-      // Fallback for all other errors
-      if (kDebugMode) {
-        print("player_state[syllable audio load error]: $e");
-      }
-      currentPlayer = null;
-      notifyListeners();
-      Sentry.captureMessage("player_state[syllable audio load error]: $e");
+    } catch (_) {
+      await audio.dispose();
+      rethrow;
     }
-    final rate = player.atHeader
-        ? speechRateState.entryHeaderRate
-        : speechRateState.entryEgRate;
-    final speed = rate == SpeechRate.verySlow
-        ? 0.8
-        : rate == SpeechRate.slow
-            ? 1.2
-            : 1.5;
-    final volume = Platform.isIOS ? 0.6 : 1.0;
-
-    final player_ = await syllablesPlayer.future;
-    await player_.setSpeed(speed);
-    await player_.setVolume(volume);
-    await player_.seek(Duration.zero, index: 0);
-
-    player_.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
-        if (!playerStoppedDueToSwitch) {
-          currentPlayer = null;
-          notifyListeners();
-        } else {
-          playerStoppedDueToSwitch = false;
-        }
-      }
-    });
-    await player_.play();
-  }
-
-  Future<void> onlineTtsPlay(
-      OnlineTtsPlayer player, SpeechRateState speechRateState) async {
-    assert(!player.atHeader); // Only support playing egs for now
-    final rate = speechRateState.entryEgRate;
-
-    final speed = rate == SpeechRate.verySlow
-        ? 0.6
-        : rate == SpeechRate.slow
-            ? 0.8
-            : 1.0;
-
-    final url =
-        'http://hiujin.wordshk.cn/${sha256.convert(utf8.encode(player.text.replaceAll(' ', '')))}.mp3';
-    print("player_state[online tts text]: ${player.text}");
-    print("player_state[online tts url]: $url");
-    final player_ = await onlineTtsPlayer.future;
-    try {
-      await player_.setUrl(url);
-      await player_.setSpeed(speed);
-    } on PlayerException catch (e) {
-      if (kDebugMode) {
-        print("player_state[online tts load error]: $e");
-      }
-      Sentry.captureMessage("player_state[online tts load error]: $e");
-      currentPlayer = null;
-      notifyListeners();
+    if (_disposed) {
+      await audio.dispose();
       return;
     }
-
-    player_.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
-        if (!playerStoppedDueToSwitch) {
-          currentPlayer = null;
-          notifyListeners();
-        } else {
-          playerStoppedDueToSwitch = false;
-        }
-      }
+    _interruptions = session.interruptionEventStream.listen((event) {
+      if (event.begin) unawaited(stop());
     });
-    await player_.play();
+    _headphones = session.becomingNoisyEventStream.listen((_) {
+      unawaited(stop());
+    });
+    _audio = audio;
   }
 
-  stop() async {
-    if (currentPlayer != null) {
-      await stopHelper();
-      currentPlayer = null;
-      notifyListeners();
+  // Only the latest tap may start audio or change the active speaker icon.
+  // just_audio's play future finishes on stop, pause or completion, so no
+  // per-tap stream subscription is needed.
+  Future<void> play(
+    Player player,
+    SpeechRateState rates, {
+    VoidCallback? onUnavailable,
+  }) async {
+    if (_disposed) return;
+    if (currentPlayer == player) return stop();
+    final request = ++_request;
+    currentPlayer = player;
+    notifyListeners();
+
+    try {
+      if (_audio == null) {
+        await (_configuration ??= _configure());
+      }
+      if (request != _request) return;
+      final audio = _audio!;
+      await audio.stop();
+      if (request != _request) return;
+
+      final rate = player.atHeader ? rates.entryHeaderRate : rates.entryEgRate;
+      double speed = 1.0;
+      double volume = 1.0;
+      final List<AudioSource> sources;
+      switch (player) {
+        case OnlineTtsPlayer():
+          final id = sha256.convert(
+            utf8.encode(player.text.replaceAll(' ', '')),
+          );
+          sources = [
+            AudioSource.uri(Uri.parse('http://hiujin.wordshk.cn/$id.mp3')),
+          ];
+          speed = switch (rate) {
+            SpeechRate.verySlow => 0.6,
+            SpeechRate.slow => 0.8,
+            _ => 1.0,
+          };
+        case SyllablesPlayer():
+          final clips = player.prs.where((group) => group.isNotEmpty).toList();
+          if (clips.isEmpty) return;
+          sources = clips
+              .expandIndexed(
+                (index, group) => [
+                  if (index > 0) AudioSource.asset('assets/silence_800ms.mp3'),
+                  for (final syllable in group)
+                    AudioSource.asset('assets/jyutping_female/$syllable.mp3'),
+                ],
+              )
+              .toList();
+          speed = switch (rate) {
+            SpeechRate.verySlow => 0.8,
+            SpeechRate.slow => 1.2,
+            _ => 1.5,
+          };
+          if (Platform.isIOS) volume = 0.6;
+        case UrlPlayer():
+          sources = [AudioSource.uri(Uri.parse(player.url))];
+      }
+
+      await audio.setAudioSources(
+        sources,
+        initialIndex: 0,
+        initialPosition: Duration.zero,
+      );
+      if (request != _request) return;
+      await audio.setSpeed(speed);
+      if (request != _request) return;
+      await audio.setVolume(volume);
+      if (request != _request) return;
+      await audio.play();
+    } on PlayerInterruptedException {
+      // Another tap, an incoming call, or page disposal cancelled this load.
+    } on PlatformException catch (error) {
+      // Some native interruptions arrive as 'abort' instead of a typed error.
+      if (error.code != 'abort' && request == _request) onUnavailable?.call();
+    } on PlayerException {
+      if (request == _request) onUnavailable?.call();
+    } on IOException {
+      if (request == _request) onUnavailable?.call();
+    } on TimeoutException {
+      if (request == _request) onUnavailable?.call();
+    } finally {
+      if (_audio == null) _configuration = null;
+      if (request == _request) {
+        currentPlayer = null;
+        notifyListeners();
+      }
     }
   }
 
-  stopHelper() async {
-    switch (currentPlayer!) {
-      case OnlineTtsPlayer():
-        await (await onlineTtsPlayer.future).stop();
-        break;
-      case SyllablesPlayer():
-        await (await syllablesPlayer.future).stop();
-        break;
-      case UrlPlayer():
-        await (await urlPlayer.future).stop();
-        break;
+  Future<void> refreshPlayerState() => stop();
+
+  Future<void> stop() async {
+    if (_disposed || currentPlayer == null) return;
+    ++_request;
+    currentPlayer = null;
+    notifyListeners();
+    try {
+      await _audio?.stop();
+    } on PlayerInterruptedException {
+      // A more recent tap already replaced the source.
+    } on PlatformException catch (error) {
+      if (error.code != 'abort') rethrow;
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    ++_request;
+    unawaited(_interruptions?.cancel());
+    unawaited(_headphones?.cancel());
+    unawaited(_audio?.dispose());
+    super.dispose();
   }
 }

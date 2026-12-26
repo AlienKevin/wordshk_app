@@ -6,16 +6,15 @@ part of 'device_info.dart';
 // JsonSerializableGenerator
 // **************************************************************************
 
-_$AndroidInfoImpl _$$AndroidInfoImplFromJson(Map<String, dynamic> json) =>
-    _$AndroidInfoImpl(
-      json['release'] as String,
-      json['sdkInt'] as int,
-      json['manufacturer'] as String,
-      json['model'] as String,
-      $type: json['runtimeType'] as String?,
-    );
+AndroidInfo _$AndroidInfoFromJson(Map<String, dynamic> json) => AndroidInfo(
+  json['release'] as String,
+  (json['sdkInt'] as num).toInt(),
+  json['manufacturer'] as String,
+  json['model'] as String,
+  $type: json['runtimeType'] as String?,
+);
 
-Map<String, dynamic> _$$AndroidInfoImplToJson(_$AndroidInfoImpl instance) =>
+Map<String, dynamic> _$AndroidInfoToJson(AndroidInfo instance) =>
     <String, dynamic>{
       'release': instance.release,
       'sdkInt': instance.sdkInt,
@@ -24,26 +23,21 @@ Map<String, dynamic> _$$AndroidInfoImplToJson(_$AndroidInfoImpl instance) =>
       'runtimeType': instance.$type,
     };
 
-_$IosInfoImpl _$$IosInfoImplFromJson(Map<String, dynamic> json) =>
-    _$IosInfoImpl(
-      json['systemName'] as String,
-      json['version'] as String,
-      $type: json['runtimeType'] as String?,
-    );
+IosInfo _$IosInfoFromJson(Map<String, dynamic> json) => IosInfo(
+  json['systemName'] as String,
+  json['version'] as String,
+  $type: json['runtimeType'] as String?,
+);
 
-Map<String, dynamic> _$$IosInfoImplToJson(_$IosInfoImpl instance) =>
-    <String, dynamic>{
-      'systemName': instance.systemName,
-      'version': instance.version,
-      'runtimeType': instance.$type,
-    };
+Map<String, dynamic> _$IosInfoToJson(IosInfo instance) => <String, dynamic>{
+  'systemName': instance.systemName,
+  'version': instance.version,
+  'runtimeType': instance.$type,
+};
 
-_$OtherInfoImpl _$$OtherInfoImplFromJson(Map<String, dynamic> json) =>
-    _$OtherInfoImpl(
-      $type: json['runtimeType'] as String?,
-    );
+OtherInfo _$OtherInfoFromJson(Map<String, dynamic> json) =>
+    OtherInfo($type: json['runtimeType'] as String?);
 
-Map<String, dynamic> _$$OtherInfoImplToJson(_$OtherInfoImpl instance) =>
-    <String, dynamic>{
-      'runtimeType': instance.$type,
-    };
+Map<String, dynamic> _$OtherInfoToJson(OtherInfo instance) => <String, dynamic>{
+  'runtimeType': instance.$type,
+};

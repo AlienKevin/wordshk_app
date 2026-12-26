@@ -5,8 +5,9 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:flutter_keyboard_visibility/flutter_keyboard_visibility.dart';
 import 'package:flutter_platform_widgets/flutter_platform_widgets.dart';
 import 'package:provider/provider.dart';
@@ -87,12 +88,15 @@ class IsSearching extends State<SearchBar> {
     // Subscribe
     keyboardSubscription =
         keyboardVisibilityController.onChange.listen((bool visible) {
-      if (!visible) {
+      // UIKit also hides the software keyboard when a hardware keyboard
+      // connects. Clearing focus then drops the rest of the search query.
+      if (!visible && defaultTargetPlatform != TargetPlatform.iOS) {
         focusNode.unfocus();
       }
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       context.read<InputModeState>().setSearchFieldFocusNode(focusNode);
       context.read<SearchQueryState>().setSearchBarCallbacks(
           typeString, backspace, moveToEndOfSelection, clear);
@@ -119,8 +123,9 @@ class IsSearching extends State<SearchBar> {
 
   @override
   void dispose() {
-    // Clean up the controller when the widget is removed from the widget tree.
-    // This also removes the _printLatestValue listener.
+    keyboardSubscription.cancel();
+    isSearching.dispose();
+    focusNode.dispose();
     controller.dispose();
     super.dispose();
   }

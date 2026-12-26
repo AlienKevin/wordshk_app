@@ -1,5 +1,5 @@
 # Uncomment this line to define a global platform for your project
-platform :ios, '16.0'
+platform :ios, '15.5'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
@@ -34,78 +34,45 @@ target 'Runner' do
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 end
 
+# These vendored static frameworks are linked into the app. Their upstream
+# privacy manifests would otherwise be left in Pods when the app is archived.
+pre_install do |installer|
+  installer.pod_targets.each do |target|
+    next unless %w[MLKitCommon MLKitDigitalInkRecognition].include?(target.name)
+    spec = target.root_spec
+    resources = spec.attributes_hash['resource_bundles'] ||= {}
+    resources["#{target.name}_Privacy"] = ["Frameworks/#{target.name}.framework/PrivacyInfo.xcprivacy"]
+  end
+end
+
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
 
-    # Start of the permission_handler configuration
     target.build_configurations.each do |config|
-      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '14.0'
-
-      # Fix build error introduced by Xcode 15 Sep 2023
-      # Error: DT_TOOLCHAIN_DIR cannot be used to evaluate LIBRARY_SEARCH_PATHS, use TOOLCHAIN_DIR instead
-      # https://stackoverflow.com/a/77138033/6798201
-      xcconfig_path = config.base_configuration_reference.real_path
-      xcconfig = File.read(xcconfig_path)
-      xcconfig_mod = xcconfig.gsub(/DT_TOOLCHAIN_DIR/, "TOOLCHAIN_DIR")
-      File.open(xcconfig_path, "w") { |file| file << xcconfig_mod }
-
-      # You can enable the permissions needed here. For example to enable camera
-      # permission, just remove the `#` character in front so it looks like this:
-      #
-      # ## dart: PermissionGroup.camera
-      # 'PERMISSION_CAMERA=1'
-      #
-      #  Preprocessor definitions can be found in: https://github.com/Baseflow/flutter-permission-handler/blob/master/permission_handler_apple/ios/Classes/PermissionHandlerEnums.h
-      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= [
-        '$(inherited)',
-        # 'compile-out' the microphone usage: https://pub.dev/packages/audio_session#ios-setup
-        'AUDIO_SESSION_MICROPHONE=0'
-
-        ## dart: PermissionGroup.calendar
-        # 'PERMISSION_EVENTS=1',
-
-        ## dart: PermissionGroup.reminders
-        # 'PERMISSION_REMINDERS=1',
-
-        ## dart: PermissionGroup.contacts
-        # 'PERMISSION_CONTACTS=1',
-
-        ## dart: PermissionGroup.camera
-        # 'PERMISSION_CAMERA=1',
-
-        ## dart: PermissionGroup.microphone
-        # 'PERMISSION_MICROPHONE=1',
-
-        ## dart: PermissionGroup.speech
-        # 'PERMISSION_SPEECH_RECOGNIZER=1',
-
-        ## dart: PermissionGroup.photos
-        # 'PERMISSION_PHOTOS=1',
-
-        ## dart: [PermissionGroup.location, PermissionGroup.locationAlways, PermissionGroup.locationWhenInUse]
-        # 'PERMISSION_LOCATION=1',
-
-        ## dart: PermissionGroup.notification
-        # 'PERMISSION_NOTIFICATIONS=1',
-
-        ## dart: PermissionGroup.mediaLibrary
-        # 'PERMISSION_MEDIA_LIBRARY=1',
-
-        ## dart: PermissionGroup.sensors
-        # 'PERMISSION_SENSORS=1',
-
-        ## dart: PermissionGroup.bluetooth
-        # 'PERMISSION_BLUETOOTH=1',
-
-        ## dart: PermissionGroup.appTrackingTransparency
-        # 'PERMISSION_APP_TRACKING_TRANSPARENCY=1',
-
-        ## dart: PermissionGroup.criticalAlerts
-        # 'PERMISSION_CRITICAL_ALERTS=1'
-      ]
-
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.5'
+      # Audio playback only. The app never records the microphone.
+      if target.name == 'audio_session'
+        config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['$(inherited)']
+        config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'AUDIO_SESSION_MICROPHONE=0'
+      end
     end
-    # End of the permission_handler configuration
+  end
+end
+
+# Opt in with ruby prepare_simulator.rb. Keep device builds on Google's pods.
+post_integrate do |installer|
+  slices = 'Flutter/ephemeral/MLKitSimulator'
+  names = %w[MLImage MLKitCommon MLKitDigitalInkRecognition MLKitMDD MLKitVision]
+  next unless names.all? { |name| File.file?(File.join(__dir__, slices, "#{name}.framework", name)) }
+
+  Dir.glob(File.join(installer.sandbox.root, 'Target Support Files', '*', '*.xcconfig')).each do |path|
+    config = File.read(path)
+    next unless config.include?('MLKit') || path.match?(%r{/(MLImage|GoogleMLKit)/})
+    next if config.include?('WORDSHK_MLKIT_SIMULATOR')
+    config.gsub!(/^EXCLUDED_ARCHS\[sdk=iphonesimulator\*\] = arm64$/, 'EXCLUDED_ARCHS[sdk=iphonesimulator*] = i386')
+    config.sub!(/^FRAMEWORK_SEARCH_PATHS = /, 'FRAMEWORK_SEARCH_PATHS = $(WORDSHK_MLKIT_SIMULATOR) ')
+    config << %Q(\nWORDSHK_MLKIT_SIMULATOR[sdk=iphonesimulator*] = "$(PODS_ROOT)/../#{slices}"\n)
+    File.write(path, config)
   end
 end

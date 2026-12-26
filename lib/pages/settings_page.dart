@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart' hide NavigationDrawer;
 import 'package:flutter/services.dart';
 import 'package:flutter_email_sender/flutter_email_sender.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +9,7 @@ import 'package:settings_ui/settings_ui.dart';
 import 'package:wordshk/powersync.dart';
 import 'package:wordshk/states/analytics_settings_state.dart';
 import 'package:wordshk/states/auto_paste_search_state.dart';
+import 'package:wordshk/states/bookmark_state.dart';
 import 'package:wordshk/states/history_state.dart';
 import 'package:wordshk/states/login_state.dart';
 import 'package:wordshk/states/text_size_state.dart';
@@ -24,8 +25,70 @@ import '../states/search_bar_position_state.dart';
 import '../states/speech_rate_state.dart';
 import '../widgets/settings/settings_list.dart';
 
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  bool _accountBusy = false;
+
+  Future<void> _finishSession({required bool deleteAccount}) async {
+    if (_accountBusy || !isLoggedIn()) return;
+    _accountBusy = true;
+    final s = AppLocalizations.of(context)!;
+    final messenger = ScaffoldMessenger.of(context);
+    final bookmarks = context.read<BookmarkState>();
+    final history = context.read<HistoryState>();
+    final user = getUserId();
+    try {
+      if (deleteAccount || (await db.getUploadQueueStats()).count > 0) {
+        if (!mounted) return;
+        final confirmed = await showDialog<bool>(
+          useRootNavigator: false,
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: Text(deleteAccount ? s.confirmDeleteAccount : s.logout),
+            content: Text(deleteAccount ? s.deleteAccountWarning : s.unsyncedLogout),
+            actionsAlignment: MainAxisAlignment.spaceBetween,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialog).pop(true),
+                child: Text(deleteAccount ? s.delete : s.logout,
+                    style: TextStyle(color: Theme.of(dialog).colorScheme.error)),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialog).pop(false),
+                child: Text(s.cancel),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true) return;
+      }
+      if (!mounted || !isLoggedIn() || getUserId() != user) return;
+      if (deleteAccount) {
+        // Only clear local data after the server confirms deletion.
+        await Supabase.instance.client.rpc('delete_user');
+        if (isLoggedIn() && getUserId() != user) return;
+      }
+      final confirmed = await logout();
+      bookmarks.watchChanges();
+      history.watchChanges();
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) context.go('/');
+      if (!confirmed && !deleteAccount && messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(s.localLogout)));
+      }
+    } catch (_) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(s.accountRequestFailed)));
+      }
+    } finally {
+      _accountBusy = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,8 +106,8 @@ class SettingsPage extends StatelessWidget {
 
       try {
         await FlutterEmailSender.send(email);
-      } catch (error) {
-        print(error);
+      } catch (_) {
+        if (!context.mounted) return;
 
         final buttonTextColor =
             MediaQuery.of(context).platformBrightness == Brightness.light
@@ -74,6 +137,7 @@ class SettingsPage extends StatelessWidget {
                                 onPressed: () async {
                                   await Clipboard.setData(const ClipboardData(
                                       text: developerEmail));
+                                  if (!context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(AppLocalizations.of(
@@ -100,6 +164,7 @@ class SettingsPage extends StatelessWidget {
                                 onPressed: () async {
                                   await Clipboard.setData(const ClipboardData(
                                       text: facebookGroupUrl));
+                                  if (!context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(AppLocalizations.of(
@@ -154,7 +219,7 @@ class SettingsPage extends StatelessWidget {
                         : Text(AppLocalizations.of(context)!.loginSlashSignUp),
                     onPressed: (context) async {
                       if (context.read<LoginState>().isLoggedIn) {
-                        await logout(context);
+                        await _finishSession(deleteAccount: false);
                       } else {
                         context.push('/login');
                       }
@@ -168,52 +233,7 @@ class SettingsPage extends StatelessWidget {
                                 style: TextStyle(
                                     color:
                                         Theme.of(context).colorScheme.error)),
-                            onPressed: (context) async {
-                              if (context.read<LoginState>().isLoggedIn) {
-                                final confirmed = await showDialog<bool>(
-                                  useRootNavigator: false,
-                                  context: context,
-                                  builder: (_) => AlertDialog(
-                                    title: Text(AppLocalizations.of(context)!
-                                        .confirmDeleteAccount),
-                                    content: Text(AppLocalizations.of(context)!
-                                        .deleteAccountWarning),
-                                    actionsAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    actions: [
-                                      TextButton(
-                                        child: Text(
-                                            AppLocalizations.of(context)!
-                                                .delete,
-                                            style: TextStyle(
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .error)),
-                                        onPressed: () {
-                                          Navigator.of(context).pop(true);
-                                        },
-                                      ),
-                                      TextButton(
-                                        child: Text(
-                                            AppLocalizations.of(context)!
-                                                .cancel),
-                                        onPressed: () {
-                                          Navigator.of(context).pop(false);
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                );
-
-                                if (confirmed == true) {
-                                  await Supabase.instance.client
-                                      .rpc('delete_user');
-                                  if (context.mounted) {
-                                    await logout(context);
-                                  }
-                                }
-                              }
-                            },
+                            onPressed: (_) => _finishSession(deleteAccount: true),
                           ),
                         ]
                       : []

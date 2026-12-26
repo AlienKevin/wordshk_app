@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart' hide NavigationDrawer;
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:wordshk/widgets/constrained_content.dart';
 
 class DictionaryLicensePage extends StatelessWidget {

@@ -180,21 +180,18 @@ class SeparatedSelectionContainerDelegate
   }
 
   void _updateLastEdgeEventsFromGeometries() {
-    if (currentSelectionStartIndex != -1) {
-      final Selectable start = selectables[currentSelectionStartIndex];
-      final Offset localStartEdge =
-          start.value.startSelectionPoint!.localPosition +
-              Offset(0, -start.value.startSelectionPoint!.lineHeight / 2);
-      _lastStartEdgeUpdateGlobalPosition = MatrixUtils.transformPoint(
-          start.getTransformTo(null), localStartEdge);
+    Offset? edge(int index, {required bool start}) {
+      if (index < 0 || index >= selectables.length) return null;
+      final child = selectables[index];
+      final point = start ? child.value.startSelectionPoint : child.value.endSelectionPoint;
+      // Scrollable children can lose either edge when the text is rebuilt.
+      if (point == null) return null;
+      return MatrixUtils.transformPoint(child.getTransformTo(null),
+          point.localPosition + Offset(0, -point.lineHeight / 2));
     }
-    if (currentSelectionEndIndex != -1) {
-      final Selectable end = selectables[currentSelectionEndIndex];
-      final Offset localEndEdge = end.value.endSelectionPoint!.localPosition +
-          Offset(0, -end.value.endSelectionPoint!.lineHeight / 2);
-      _lastEndEdgeUpdateGlobalPosition =
-          MatrixUtils.transformPoint(end.getTransformTo(null), localEndEdge);
-    }
+
+    _lastStartEdgeUpdateGlobalPosition = edge(currentSelectionStartIndex, start: true);
+    _lastEndEdgeUpdateGlobalPosition = edge(currentSelectionEndIndex, start: false);
   }
 
   @override
@@ -216,10 +213,10 @@ class SeparatedSelectionContainerDelegate
   @override
   SelectionResult handleSelectWord(SelectWordSelectionEvent event) {
     final SelectionResult result = super.handleSelectWord(event);
-    if (currentSelectionStartIndex != -1) {
+    if (currentSelectionStartIndex >= 0 && currentSelectionStartIndex < selectables.length) {
       _hasReceivedStartEvent.add(selectables[currentSelectionStartIndex]);
     }
-    if (currentSelectionEndIndex != -1) {
+    if (currentSelectionEndIndex >= 0 && currentSelectionEndIndex < selectables.length) {
       _hasReceivedEndEvent.add(selectables[currentSelectionEndIndex]);
     }
     _updateLastEdgeEventsFromGeometries();

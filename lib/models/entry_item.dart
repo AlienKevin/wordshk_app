@@ -1,5 +1,3 @@
-import 'package:wordshk/models/schema.dart';
-import 'package:powersync/sqlite3_common.dart' as sqlite;
 import '../powersync.dart';
 
 /// EntryItem represents a result row of a query on bookmarks or history tables.

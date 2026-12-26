@@ -3,7 +3,7 @@ import 'dart:developer';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:wordshk/l10n/generated/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:wordshk/states/language_state.dart';
@@ -50,13 +50,16 @@ class _EntryPageState extends State<EntryPage> {
         if (!mounted) {
           return;
         }
+        final entries = json
+            .map((entryJson) => Entry.fromJson(jsonDecode(entryJson)))
+            .toList();
+        final index = widget.showFirstEntryInGroupInitially
+            ? 0
+            : entries.indexWhere((entry) => entry.id == widget.id);
         setState(() {
-          entryGroup = json
-              .map((entryJson) => Entry.fromJson(jsonDecode(entryJson)))
-              .toList();
-          initialEntryIndex = widget.showFirstEntryInGroupInitially
-              ? 0
-              : entryGroup!.indexWhere((entry) => entry.id == widget.id);
+          hasError = entries.isEmpty || index < 0;
+          entryGroup = entries;
+          initialEntryIndex = index;
           isLoading = false;
         });
       } catch (err) {
@@ -79,7 +82,7 @@ class _EntryPageState extends State<EntryPage> {
     return PopScope(
         // detect user pressing back button
         canPop: true,
-        onPopInvoked: (didPop) {
+        onPopInvokedWithResult: (didPop, _) {
           // TODO: wait for go_router to be fixed: https://github.com/flutter/flutter/issues/138737
           if (didPop) {
             context.read<PlayerState>().refreshPlayerState();
@@ -115,17 +118,22 @@ class _EntryPageState extends State<EntryPage> {
       return EntryWidget(
         entryGroup: entryGroup!,
         initialEntryIndex: initialEntryIndex!,
-        initialDefIndex: widget.defIndex,
+        initialDefIndex: widget.defIndex != null &&
+                widget.defIndex! >= 0 &&
+                widget.defIndex! < entryGroup![initialEntryIndex!].defs.length
+            ? widget.defIndex
+            : null,
         initialEgIndex: widget.egIndex,
         onTapLink: (entryVariant) {
-          log("Tapped on link $entryVariant");
+          final sourceId = widget.id;
           getEntryId(
                   query: entryVariant,
                   script: context.read<LanguageState>().getScript())
               .then((id) {
+            if (!mounted || widget.id != sourceId) return;
             context.read<PlayerState>().refreshPlayerState();
             if (id == null) {
-              context.push("/entry/not-published/$entryVariant");
+              context.push("/entry/not-published/${Uri.encodeComponent(entryVariant)}");
             } else {
               final embedded = widget.embedded == Embedded.embedded ||
                       widget.embedded == Embedded.nestedInEmbedded

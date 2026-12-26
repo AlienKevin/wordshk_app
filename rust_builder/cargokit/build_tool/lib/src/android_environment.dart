@@ -57,7 +57,12 @@ class AndroidEnvironment {
   bool ndkIsInstalled() {
     final ndkPath = path.join(sdkPath, 'ndk', ndkVersion);
     final ndkPackageXml = File(path.join(ndkPath, 'package.xml'));
-    return ndkPackageXml.existsSync();
+    if (ndkPackageXml.existsSync()) return true;
+    // Manually installed NDK archives provide source.properties instead.
+    final info = File(path.join(ndkPath, 'source.properties'));
+    return info.existsSync() && info.readAsLinesSync().any((line) =>
+        line.split('=').first.trim() == 'Pkg.Revision' &&
+        line.split('=').last.trim() == ndkVersion);
   }
 
   void installNdk({
@@ -190,6 +195,12 @@ class AndroidEnvironment {
       rustFlags = '$rustFlags\x1f';
     }
     rustFlags = '$rustFlags-L\x1f$workaroundDir';
+    // Android 15+ devices can have 16 KB pages. Apply the ELF alignment to
+    // the Rust cdylib even when the Rust linker overrides NDK defaults.
+    if (target.rust == 'aarch64-linux-android') {
+      rustFlags += '\x1f-Clink-arg=-Wl,-z,max-page-size=16384'
+          '\x1f-Clink-arg=-Wl,-z,common-page-size=16384';
+    }
     return rustFlags;
   }
 }

@@ -5,13 +5,13 @@
 Pod::Spec.new do |s|
   s.name             = 'rust_builder'
   s.version          = '0.0.1'
-  s.summary          = 'A new Flutter FFI plugin project.'
+  s.summary          = 'Native dictionary bridge for words.hk.'
   s.description      = <<-DESC
-A new Flutter FFI plugin project.
+Builds and links the local Rust dictionary library.
                        DESC
-  s.homepage         = 'http://example.com'
-  s.license          = { :file => '../LICENSE' }
-  s.author           = { 'Your Company' => 'email@example.com' }
+  s.homepage         = 'https://github.com/AlienKevin/wordshk_app'
+  s.license          = { :type => 'MIT', :file => 'LICENSE' }
+  s.author           = 'words.hk'
 
   # This will ensure the source files in Classes/ are included in the native
   # builds of apps using this FFI plugin. Podspec does not support relative
