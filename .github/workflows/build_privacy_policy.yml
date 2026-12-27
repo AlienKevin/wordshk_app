@@ -2,40 +2,61 @@ name: Build Privacy Policies
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - 'assets/privacy_policy/**'
+      - 'docs/app-privacy/**'
+      - '.github/workflows/build_privacy_policy.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  pages: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
 
 jobs:
-  combine-and-publish:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v2
-
-      - name: Build privacy policies
-        run: |
-          mkdir -p public
-          for file in assets/privacy_policy/policy_zhHans.md assets/privacy_policy/policy_zhHant.md assets/privacy_policy/policy_yue.md assets/privacy_policy/policy_en.md; do
-            cat "$file" >> public/privacy_policy.md
-            echo -e "\n\n\n\n" >> public/privacy_policy.md
-          done
-
-      - name: Setup GitHub Pages
-        uses: actions/configure-pages@v2
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          path: 'public'
+          persist-credentials: false
+          sparse-checkout: |
+            assets/privacy_policy
+            docs/app-privacy
+      - name: Package the app pages and preserve the previous policy URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir public
+          cp docs/app-privacy/{privacy,delete-account}.html public/
+          cp public/privacy.html public/index.html
+          for locale in zhHans zhHant yue en; do
+            file="assets/privacy_policy/policy_${locale}.md"
+            test -s "$file"
+            cat "$file" >> public/privacy_policy.md
+            printf '\n\n\n\n' >> public/privacy_policy.md
+            grep -q "id=\"${locale}\"" public/privacy.html
+            grep -q "id=\"${locale}\"" public/delete-account.html
+          done
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: public
 
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v1
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
